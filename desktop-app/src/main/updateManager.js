@@ -139,7 +139,8 @@ class UpdateManager {
 
   setupAutoUpdater() {
     autoUpdater.autoDownload = this.config.mode === "auto";
-    autoUpdater.autoInstallOnAppQuit = true;
+    autoUpdater.autoInstallOnAppQuit = false;
+    autoUpdater.autoRunAppAfterInstall = true;
     autoUpdater.allowPrerelease = false;
 
     if (app.isPackaged) {
@@ -336,18 +337,17 @@ class UpdateManager {
       return false;
     }
 
-    // Stop InputHelper & close active sessions cleanly before closing the app completely
+    // Mark app as quitting and stop InputHelper/tray WITHOUT prematurely calling app.quit()
     try {
       this.onBeforeQuitForUpdate?.();
     } catch {
       // ignore
     }
 
-    // isSilent = false (shows clean Windows installer progress while app is 100% closed)
-    // isForceRunAfter = true (automatically launches Costamed Remote again once installation finishes)
-    setImmediate(() => {
-      autoUpdater.quitAndInstall(false, true);
-    });
+    // isSilent = false (shows clean Windows NSIS progress bar while Costamed Remote is closed)
+    // isForceRunAfter = true (reopens Costamed Remote automatically once installation finishes)
+    autoUpdater.autoRunAppAfterInstall = true;
+    autoUpdater.quitAndInstall(false, true);
     return true;
   }
 

@@ -70,7 +70,10 @@ export class RemoteSession {
 
     this.pc = null;
     this.localStream = null;
+    this.localAudioStream = null;
+    this.remoteStream = null;
     this.videoSender = null;
+    this.audioSender = null;
     this.moveChannel = null;
     this.reliableChannel = null;
     this.pendingIce = [];
@@ -114,7 +117,8 @@ export class RemoteSession {
     };
 
     if (this.role === "viewer") {
-      // Viewer receives video and data channels initiated by Host (100% Unified Plan clean)
+      this.remoteStream = new MediaStream();
+      // Viewer receives video + optional audio tracks and data channels initiated by Host
       this.pc.ontrack = (e) => {
         // Minimize WebRTC receiver playout/jitter buffer delay
         try {
@@ -126,8 +130,11 @@ export class RemoteSession {
           // ignore
         }
 
-        const stream = e.streams?.[0] || new MediaStream([e.track]);
-        this.onRemoteStream?.(stream);
+        // Accumulate both video and audio tracks cleanly into a single MediaStream
+        if (!this.remoteStream.getTrackById(e.track.id)) {
+          this.remoteStream.addTrack(e.track);
+        }
+        this.onRemoteStream?.(this.remoteStream);
       };
 
       this.pc.ondatachannel = (e) => {
@@ -185,9 +192,9 @@ export class RemoteSession {
     };
   }
 
-  async startAsHost(presetKey = "low-latency") {
+  async startAsHost(presetKey = "low-latency", audioConfig = { transmitMode: "system", transmitDeviceId: "" }) {
     await this.initPeerConnection();
-    await this.captureAndAttachScreen(presetKey);
+    await this.captureAndAttachScreen(presetKey, audioConfig, true);
   }
 
   async createAndSendOffer() {
@@ -201,16 +208,34 @@ export class RemoteSession {
     });
   }
 
-  async captureAndAttachScreen(presetKey = "low-latency") {
+  async captureAndAttachScreen(presetKey = "low-latency", audioConfig = null, attachAudio = false) {
     const preset = QUALITY_PRESETS[presetKey] || QUALITY_PRESETS["low-latency"];
+    const wantSystemAudio = Boolean(attachAudio && audioConfig && audioConfig.transmitMode === "system");
 
-    const stream = await navigator.mediaDevices.getDisplayMedia({
-      video: {
-        frameRate: { ideal: preset.maxFramerate, max: 60 },
-        cursor: "always",
-      },
-      audio: false,
-    });
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getDisplayMedia({
+        video: {
+          frameRate: { ideal: preset.maxFramerate, max: 60 },
+          cursor: "always",
+        },
+        audio: wantSystemAudio,
+      });
+    } catch (err) {
+      // Fallback gracefully to video-only if Windows loopback audio fails on a device without audio output
+      if (wantSystemAudio) {
+        console.warn("[WebRTC] Audio loopback no disponible, continuando solo con video:", err.message);
+        stream = await navigator.mediaDevices.getDisplayMedia({
+          video: {
+            frameRate: { ideal: preset.maxFramerate, max: 60 },
+            cursor: "always",
+          },
+          audio: false,
+        });
+      } else {
+        throw err;
+      }
+    }
 
     const videoTrack = stream.getVideoTracks()[0];
     if ("contentHint" in videoTrack) {
@@ -218,7 +243,10 @@ export class RemoteSession {
     }
 
     if (this.localStream) {
-      for (const t of this.localStream.getTracks()) t.stop();
+      for (const t of this.localStream.getVideoTracks()) t.stop();
+      if (attachAudio) {
+        for (const t of this.localStream.getAudioTracks()) t.stop();
+      }
     }
     this.localStream = stream;
 
@@ -228,6 +256,39 @@ export class RemoteSession {
       this.videoSender = this.pc.addTrack(videoTrack, stream);
       const transceiver = this.pc.getTransceivers().find((t) => t.sender === this.videoSender);
       preferHardwareCodecs(transceiver);
+    }
+
+    // Attach optional audio track (system loopback or selected input device)
+    if (attachAudio && audioConfig && audioConfig.transmitMode !== "off") {
+      let audioTrack = null;
+
+      if (audioConfig.transmitMode === "system") {
+        audioTrack = stream.getAudioTracks()[0] || null;
+      } else if (audioConfig.transmitMode === "device") {
+        try {
+          const constraints = {
+            audio: {
+              deviceId: audioConfig.transmitDeviceId ? { exact: audioConfig.transmitDeviceId } : undefined,
+              echoCancellation: false,
+              noiseSuppression: false,
+              autoGainControl: false,
+            },
+            video: false,
+          };
+          this.localAudioStream = await navigator.mediaDevices.getUserMedia(constraints);
+          audioTrack = this.localAudioStream.getAudioTracks()[0] || null;
+        } catch (err) {
+          console.warn("[WebRTC] No se pudo capturar el dispositivo de audio:", err.message);
+        }
+      }
+
+      if (audioTrack) {
+        if (this.audioSender) {
+          await this.audioSender.replaceTrack(audioTrack);
+        } else {
+          this.audioSender = this.pc.addTrack(audioTrack, this.localAudioStream || stream);
+        }
+      }
     }
 
     await this.applyEncodingPreset(presetKey);
@@ -398,6 +459,10 @@ export class RemoteSession {
     if (this.localStream) {
       for (const t of this.localStream.getTracks()) t.stop();
       this.localStream = null;
+    }
+    if (this.localAudioStream) {
+      for (const t of this.localAudioStream.getTracks()) t.stop();
+      this.localAudioStream = null;
     }
     if (this.pc) {
       try { this.pc.close(); } catch {}

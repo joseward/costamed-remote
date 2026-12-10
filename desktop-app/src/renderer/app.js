@@ -4,6 +4,9 @@ import { getNormalizedVideoCoords, isModifierVk, mapKeyEventToInput } from "./in
 const api = window.costamedAPI;
 
 // DOM Elements
+const elDashboardView = document.getElementById("dashboard-view");
+const elSettingsView = document.getElementById("settings-view");
+const elBtnOpenSettings = document.getElementById("btn-open-settings");
 const elDeviceSubtitle = document.getElementById("device-subtitle");
 const elServerDot = document.getElementById("server-status-dot");
 const elServerText = document.getElementById("server-status-text");
@@ -13,15 +16,25 @@ const elChkAutoPin = document.getElementById("chk-auto-pin");
 
 const elConnectForm = document.getElementById("connect-form");
 const elInputRemoteId = document.getElementById("input-remote-id");
-const elInputRemotePin = document.getElementById("input-remote-pin");
 const elSelectQuality = document.getElementById("select-quality");
 const elBtnConnect = document.getElementById("btn-connect");
 const elConnectFeedback = document.getElementById("connect-feedback");
+
+// On-demand PIN Modal DOM Elements
+const elPinModal = document.getElementById("pin-modal");
+const elPinModalForm = document.getElementById("pin-modal-form");
+const elPinPeerAvatar = document.getElementById("pin-peer-avatar");
+const elPinPeerName = document.getElementById("pin-peer-name");
+const elPinPeerId = document.getElementById("pin-peer-id");
+const elInputModalPin = document.getElementById("input-modal-pin");
+const elPinModalError = document.getElementById("pin-modal-error");
+const elBtnPinSubmit = document.getElementById("btn-pin-submit");
 
 const elHostBanner = document.getElementById("host-active-banner");
 const elHostPeerLabel = document.getElementById("host-peer-label");
 
 const elIncomingModal = document.getElementById("incoming-modal");
+const elIncomingAvatar = document.getElementById("incoming-peer-avatar");
 const elIncomingName = document.getElementById("incoming-peer-name");
 const elIncomingId = document.getElementById("incoming-peer-id");
 
@@ -32,6 +45,7 @@ const elViewerMaskText = document.getElementById("viewer-mask-text");
 const elRemoteVideo = document.getElementById("remote-video");
 const elViewerDisplayBar = document.getElementById("viewer-display-bar");
 const elViewerQuality = document.getElementById("viewer-quality");
+const elBtnViewerMute = document.getElementById("btn-viewer-mute");
 const elMetricRtt = document.getElementById("metric-rtt");
 const elMetricFps = document.getElementById("metric-fps");
 const elMetricRes = document.getElementById("metric-res");
@@ -56,6 +70,59 @@ const elUpdProgressFill = document.getElementById("upd-progress-fill");
 const elUpdProgressText = document.getElementById("upd-progress-text");
 const elBtnUpdPrimary = document.getElementById("btn-upd-primary");
 const elChkUpdAuto = document.getElementById("chk-upd-auto");
+
+// Settings DOM Elements
+const elSecIntAlways = document.getElementById("sec-int-always");
+const elSecIntVisible = document.getElementById("sec-int-visible");
+const elSecIntNever = document.getElementById("sec-int-never");
+const elSecUnattended = document.getElementById("sec-unattended-enabled");
+const elSecPwStatus = document.getElementById("sec-password-status");
+const elBtnSecTogglePw = document.getElementById("btn-sec-toggle-pw");
+const elBtnSecClearPw = document.getElementById("btn-sec-clear-pw");
+const elSecPwEditor = document.getElementById("sec-pw-editor");
+const elSecPwInput = document.getElementById("sec-pw-input");
+const elSecPwConfirm = document.getElementById("sec-pw-confirm");
+const elSecPwError = document.getElementById("sec-pw-error");
+const elSecAllowInput = document.getElementById("sec-allow-input");
+const elSecAllowShortcuts = document.getElementById("sec-allow-shortcuts");
+const elSecLockDisconnect = document.getElementById("sec-lock-on-disconnect");
+const elSecRegenIdDisconnect = document.getElementById("sec-regen-id-disconnect");
+const elSecWhitelistEnabled = document.getElementById("sec-whitelist-enabled");
+const elSecWhitelistControls = document.getElementById("sec-whitelist-controls");
+const elSecWhitelistInput = document.getElementById("sec-whitelist-input");
+const elSecWhitelistList = document.getElementById("sec-whitelist-list");
+const elSecIdleEnabled = document.getElementById("sec-idle-enabled");
+const elSecIdleMinutes = document.getElementById("sec-idle-minutes");
+const elGenAutoStart = document.getElementById("gen-autostart");
+const elGenAutoUpdate = document.getElementById("gen-auto-update");
+const elGenAppVersion = document.getElementById("gen-app-version");
+
+// Privacy Tab DOM Elements
+const elPrivNameRandom = document.getElementById("priv-name-random");
+const elPrivNameSystem = document.getElementById("priv-name-system");
+const elPrivNameCustom = document.getElementById("priv-name-custom");
+const elPrivRandomLabel = document.getElementById("priv-random-label");
+const elPrivSystemLabel = document.getElementById("priv-system-label");
+const elPrivCustomNameInput = document.getElementById("priv-custom-name-input");
+const elBtnPrivSaveName = document.getElementById("btn-priv-save-name");
+const elPrivAvatarNone = document.getElementById("priv-avatar-none");
+const elPrivAvatarCustom = document.getElementById("priv-avatar-custom");
+const elBtnPrivPickAvatar = document.getElementById("btn-priv-pick-avatar");
+const elBtnPrivClearAvatar = document.getElementById("btn-priv-clear-avatar");
+const elPrivAvatarPreview = document.getElementById("priv-avatar-preview");
+const elPrivPreviewName = document.getElementById("priv-preview-name");
+
+// Audio Tab DOM Elements
+const elAudioTxOff = document.getElementById("audio-tx-off");
+const elAudioTxSystem = document.getElementById("audio-tx-system");
+const elAudioTxDevice = document.getElementById("audio-tx-device");
+const elSelectAudioTx = document.getElementById("select-audio-tx-device");
+const elAudioRxOff = document.getElementById("audio-rx-off");
+const elAudioRxDefault = document.getElementById("audio-rx-default");
+const elAudioRxDevice = document.getElementById("audio-rx-device");
+const elSelectAudioRx = document.getElementById("select-audio-rx-device");
+const elInputAudioVolume = document.getElementById("input-audio-volume");
+const elAudioVolumeLabel = document.getElementById("audio-volume-label");
 
 // Application State
 let sysInfo = { hostname: "Equipo Windows", username: "Usuario", defaultServerUrl: "ws://localhost:9000" };
@@ -84,6 +151,48 @@ let autoInstallCountdownTimer = null;
 let autoInstallSecondsLeft = 0;
 let bannerDismissedForVersion = null;
 let installOnDownloadComplete = false;
+
+// Security, Privacy & Audio State + Host Idle Monitor
+let securitySettings = null;
+let profileSettings = null;
+let audioSettings = loadAudioSettings();
+let viewerSessionMuted = false;
+let hostIdleTimer = null;
+let lastRemoteActivityAt = 0;
+
+function loadAudioSettings() {
+  try {
+    const raw = localStorage.getItem("costamed.audioSettings");
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return {
+        transmitMode: ["off", "system", "device"].includes(parsed.transmitMode) ? parsed.transmitMode : "system",
+        transmitDeviceId: String(parsed.transmitDeviceId || ""),
+        playbackMode: ["off", "default", "device"].includes(parsed.playbackMode) ? parsed.playbackMode : "default",
+        playbackDeviceId: String(parsed.playbackDeviceId || ""),
+        volume: Math.max(0, Math.min(100, Number(parsed.volume ?? 100))),
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return {
+    transmitMode: "system",
+    transmitDeviceId: "",
+    playbackMode: "default",
+    playbackDeviceId: "",
+    volume: 100,
+  };
+}
+
+function saveAudioSettings() {
+  try {
+    localStorage.setItem("costamed.audioSettings", JSON.stringify(audioSettings));
+  } catch {
+    // ignore
+  }
+  api.setAudioLoopback(audioSettings.transmitMode === "system");
+}
 
 // Mouse coalescing state for lowest latency without flooding the DataChannel
 let pendingMouseMove = null;
@@ -164,7 +273,8 @@ function connectSignaling() {
     setServerStatus("online", "En línea");
     sendSignal({
       type: "register",
-      deviceName: `${sysInfo.hostname} (${sysInfo.username})`,
+      deviceName: profileSettings?.displayName || `${sysInfo.hostname} (${sysInfo.username})`,
+      avatar: profileSettings?.avatarDataUrl || "",
     });
   };
 
@@ -184,6 +294,7 @@ function connectSignaling() {
           dynamicIceServers = msg.iceServers;
         }
         elMyId.textContent = myFormattedId;
+        api.setSessionId(myFormattedId);
         break;
 
       case "connect-error":
@@ -239,6 +350,7 @@ function connectSignaling() {
   ws.onclose = () => {
     reconnectAttempts += 1;
     elMyId.textContent = "--- --- ---";
+    api.setSessionId("");
     if (reconnectAttempts <= 3 && serverUrl.includes("onrender.com")) {
       setServerStatus("", "Despertando servidor...");
     } else {
@@ -264,17 +376,63 @@ async function handleIncomingRequest(msg) {
     return;
   }
 
-  // Auto-accept when PIN matches and option is enabled
-  if (elChkAutoPin.checked && msg.pin && msg.pin.trim() === myPin) {
-    await acceptIncomingConnection(msg);
-    showToast(`Conexión automática aceptada (PIN) de ${msg.fromName}`);
+  const manualApprovalRequested = Boolean(msg.requestApproval) || msg.pin === "__MANUAL__";
+
+  const decision = await api.securityEvaluateIncoming({
+    fromId: msg.fromId,
+    fromName: msg.fromName,
+    pin: msg.pin,
+    manualApprovalRequested,
+    tempPinEnabled: elChkAutoPin.checked,
+    tempPin: myPin,
+  });
+
+  if (decision.action === "reject") {
+    sendSignal({
+      type: "connect-response",
+      targetId: msg.fromId,
+      accepted: false,
+      reason: decision.reason || "Conexión rechazada por las políticas de seguridad del equipo.",
+    });
     return;
   }
 
+  if (decision.action === "accept") {
+    await acceptIncomingConnection(msg);
+    showToast(`Conexión aceptada (${decision.via || "PIN"}) de ${msg.fromName}`);
+    return;
+  }
+
+  if (decision.action === "pin-required") {
+    sendSignal({
+      type: "connect-response",
+      targetId: msg.fromId,
+      accepted: false,
+      status: "pin-required",
+      reason: "PIN_REQUIRED",
+    });
+    return;
+  }
+
+  if (decision.action === "pin-invalid") {
+    sendSignal({
+      type: "connect-response",
+      targetId: msg.fromId,
+      accepted: false,
+      status: "pin-invalid",
+      reason: "PIN_INVALID",
+    });
+    return;
+  }
+
+  // Prompt host manually: restore window from tray & display Accept / Reject dialog
   pendingIncoming = msg;
-  elIncomingName.textContent = msg.fromName || "Usuario Costamed Remote";
+  const callerName = msg.fromName || "Usuario Costamed Remote";
+  renderAvatarInto(elIncomingAvatar, msg.fromAvatar || "", callerName);
+  elIncomingName.textContent = callerName;
   elIncomingId.textContent = `ID: ${msg.fromFormattedId || formatId(msg.fromId)}`;
   elIncomingModal.classList.remove("hidden");
+  await api.showWindow();
 }
 
 async function acceptIncomingConnection(req) {
@@ -337,13 +495,18 @@ async function acceptIncomingConnection(req) {
         return;
       }
 
-      // Inject native Win32 mouse/keyboard input
+      // Track remote activity for automatic idle disconnection
+      lastRemoteActivityAt = Date.now();
+
+      // Inject native Win32 mouse/keyboard input (Main process also enforces security permissions)
       api.injectInput(msg);
     },
   });
 
   try {
-    await hostSession.startAsHost("low-latency");
+    await api.setAudioLoopback(audioSettings.transmitMode === "system");
+    await hostSession.startAsHost("low-latency", audioSettings);
+    startHostIdleMonitor();
     elHostPeerLabel.textContent = `Controlado por ${req.fromName} (ID ${req.fromFormattedId || formatId(req.fromId)})`;
     elHostBanner.classList.remove("hidden");
 
@@ -366,7 +529,28 @@ async function acceptIncomingConnection(req) {
   }
 }
 
-function closeHostSession(notifyPeer = true) {
+function startHostIdleMonitor() {
+  stopHostIdleMonitor();
+  lastRemoteActivityAt = Date.now();
+  hostIdleTimer = setInterval(() => {
+    if (!hostSession || !securitySettings?.idleDisconnectEnabled) return;
+    const limitMs = Math.max(1, Number(securitySettings.idleDisconnectMinutes) || 10) * 60_000;
+    if (Date.now() - lastRemoteActivityAt >= limitMs) {
+      closeHostSession(true, "Sesión cerrada automáticamente por inactividad.");
+      showToast("Sesión remota cerrada por inactividad");
+    }
+  }, 10_000);
+}
+
+function stopHostIdleMonitor() {
+  if (hostIdleTimer) {
+    clearInterval(hostIdleTimer);
+    hostIdleTimer = null;
+  }
+}
+
+function closeHostSession(notifyPeer = true, customReason = "El anfitrión finalizó la sesión.") {
+  stopHostIdleMonitor();
   if (!hostSession) return;
   const peerId = hostSession.peerId;
   hostSession.close();
@@ -376,23 +560,70 @@ function closeHostSession(notifyPeer = true) {
     sendSignal({
       type: "session-end",
       targetId: peerId,
-      reason: "El anfitrión finalizó la sesión.",
+      reason: customReason,
     });
   }
+
+  // Post-session security actions configured in Settings -> Security
+  if (securitySettings?.regenerateIdOnDisconnect && ws && ws.readyState === WebSocket.OPEN) {
+    sendSignal({ type: "regenerate-id" });
+  }
+  if (securitySettings?.lockWindowsOnDisconnect) {
+    api.securityLockWindows();
+  }
+
   maybeStartAutoInstallCountdown();
 }
 
 // ---------- Viewer Flow ----------
+function openPinModal(peerId, peerName, peerAvatar = "") {
+  const display = peerName || "Equipo remoto";
+  renderAvatarInto(elPinPeerAvatar, peerAvatar, display);
+  elPinPeerName.textContent = display;
+  elPinPeerId.textContent = `ID: ${formatId(peerId)}`;
+  elInputModalPin.value = "";
+  elPinModalError.classList.add("hidden");
+  elBtnPinSubmit.disabled = false;
+  elPinModal.classList.remove("hidden");
+  setTimeout(() => elInputModalPin.focus(), 30);
+}
+
+function closePinModal() {
+  elPinModal.classList.add("hidden");
+  elPinModalError.classList.add("hidden");
+  elInputModalPin.value = "";
+  elBtnPinSubmit.disabled = false;
+}
+
 async function handleConnectResponse(msg) {
   if (!pendingOutboundTarget || pendingOutboundTarget !== msg.fromId) return;
 
+  // Host has a temporary PIN enabled -> prompt viewer for PIN on demand
+  if (msg.status === "pin-required" || msg.reason === "PIN_REQUIRED") {
+    elBtnConnect.disabled = false;
+    setFeedback("", "info");
+    openPinModal(msg.fromId, msg.fromName, msg.fromAvatar || "");
+    return;
+  }
+
+  if (msg.status === "pin-invalid" || msg.reason === "PIN_INVALID") {
+    elBtnConnect.disabled = false;
+    elBtnPinSubmit.disabled = false;
+    elPinModalError.textContent = "PIN incorrecto. Intenta de nuevo o pide permiso al usuario.";
+    elPinModalError.classList.remove("hidden");
+    elInputModalPin.select();
+    return;
+  }
+
   if (!msg.accepted) {
+    closePinModal();
     pendingOutboundTarget = null;
     elBtnConnect.disabled = false;
     setFeedback(msg.reason || "El usuario remoto rechazó la solicitud.", "error");
     return;
   }
 
+  closePinModal();
   setFeedback("", "info");
   elBtnConnect.disabled = false;
   pendingOutboundTarget = null;
@@ -408,7 +639,10 @@ async function handleConnectResponse(msg) {
     iceServers: dynamicIceServers,
     sendSignal,
     onRemoteStream: (stream) => {
-      elRemoteVideo.srcObject = stream;
+      if (elRemoteVideo.srcObject !== stream) {
+        elRemoteVideo.srcObject = stream;
+      }
+      applyViewerAudioOutput();
       elRemoteVideo.play().catch(() => {});
       elViewerMask.classList.add("hidden");
       elRemoteVideo.focus();
@@ -438,6 +672,8 @@ async function handleConnectResponse(msg) {
 }
 
 function openViewerOverlay(peerId, peerName) {
+  viewerSessionMuted = audioSettings.playbackMode === "off";
+  updateViewerMuteButton();
   elViewerPeerTitle.textContent = `${peerName} · ${formatId(peerId)}`;
   elViewerMaskText.textContent = "Estableciendo enlace P2P de baja latencia...";
   elViewerMask.classList.remove("hidden");
@@ -640,6 +876,10 @@ document.getElementById("btn-regen-pin").addEventListener("click", () => {
   showToast("PIN actualizado");
 });
 
+elChkAutoPin.addEventListener("change", () => {
+  localStorage.setItem("costamed.pinEnabled", elChkAutoPin.checked ? "1" : "0");
+});
+
 elInputRemoteId.addEventListener("input", () => {
   elInputRemoteId.value = formatId(elInputRemoteId.value);
 });
@@ -662,14 +902,56 @@ elConnectForm.addEventListener("submit", (e) => {
 
   pendingOutboundTarget = targetId;
   elBtnConnect.disabled = true;
-  setFeedback(`Solicitando acceso al equipo ${formatId(targetId)}...`, "info");
+  setFeedback(`Conectando con ${formatId(targetId)}...`, "info");
 
   sendSignal({
     type: "connect-request",
     targetId,
-    pin: elInputRemotePin.value.trim(),
+    pin: "",
   });
 });
+
+elPinModalForm.addEventListener("submit", (e) => {
+  e.preventDefault();
+  if (!pendingOutboundTarget) return;
+  const pin = elInputModalPin.value.trim();
+  if (!pin) {
+    elPinModalError.textContent = "Ingresa el PIN o contraseña, o pulsa 'Pedir permiso sin PIN'.";
+    elPinModalError.classList.remove("hidden");
+    return;
+  }
+  elPinModalError.classList.add("hidden");
+  elBtnPinSubmit.disabled = true;
+  sendSignal({
+    type: "connect-request",
+    targetId: pendingOutboundTarget,
+    pin,
+  });
+});
+
+document.getElementById("btn-pin-ask-approval").addEventListener("click", () => {
+  if (!pendingOutboundTarget) return;
+  const targetId = pendingOutboundTarget;
+  closePinModal();
+  elBtnConnect.disabled = true;
+  setFeedback(`Esperando aceptación del equipo ${formatId(targetId)}...`, "info");
+  sendSignal({
+    type: "connect-request",
+    targetId,
+    pin: "__MANUAL__",
+    requestApproval: true,
+  });
+});
+
+const cancelPinFlow = () => {
+  closePinModal();
+  pendingOutboundTarget = null;
+  elBtnConnect.disabled = false;
+  setFeedback("", "info");
+};
+
+document.getElementById("btn-pin-cancel").addEventListener("click", cancelPinFlow);
+document.getElementById("btn-close-pin-modal").addEventListener("click", cancelPinFlow);
 
 document.getElementById("btn-accept-incoming").addEventListener("click", async () => {
   if (!pendingIncoming) return;
@@ -695,6 +977,12 @@ document.getElementById("btn-host-disconnect").addEventListener("click", () => {
 
 document.getElementById("btn-viewer-disconnect").addEventListener("click", () => {
   closeViewerSession(true);
+});
+
+elBtnViewerMute.addEventListener("click", () => {
+  viewerSessionMuted = !viewerSessionMuted;
+  applyViewerAudioOutput();
+  elRemoteVideo.focus();
 });
 
 document.getElementById("btn-viewer-fullscreen").addEventListener("click", async () => {
@@ -772,6 +1060,7 @@ function renderUpdateState(state) {
 
   elUpdCurrentVer.textContent = `v${state.currentVersion || "1.0.0"}`;
   elChkUpdAuto.checked = state.mode === "auto";
+  if (elGenAutoUpdate) elGenAutoUpdate.checked = state.mode === "auto";
 
   elUpdProgressWrap.classList.add("hidden");
   elBtnUpdPrimary.disabled = false;
@@ -930,11 +1219,538 @@ elBtnBannerDismiss.addEventListener("click", () => {
   elUpdateBanner.classList.add("hidden");
 });
 
+// ---------- Settings View (Seguridad & General) ----------
+function toggleSettingsView(forceState) {
+  const show = typeof forceState === "boolean" ? forceState : elSettingsView.classList.contains("hidden");
+  elSettingsView.classList.toggle("hidden", !show);
+  elDashboardView.classList.toggle("hidden", show);
+  elBtnOpenSettings.classList.toggle("active", show);
+}
+
+function switchSettingsTab(tabName) {
+  document.querySelectorAll(".settings-tab").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.tab === tabName);
+  });
+  document.getElementById("tab-security").classList.toggle("hidden", tabName !== "security");
+  document.getElementById("tab-privacy").classList.toggle("hidden", tabName !== "privacy");
+  document.getElementById("tab-audio").classList.toggle("hidden", tabName !== "audio");
+  document.getElementById("tab-general").classList.toggle("hidden", tabName !== "general");
+  if (tabName === "audio") {
+    refreshAudioDeviceLists();
+  }
+}
+
+function getInitials(name) {
+  const clean = String(name || "U").trim();
+  const parts = clean.split(/[\s.-]+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return (parts[0][0] + parts[1][0]).toUpperCase();
+  }
+  return clean.slice(0, 2).toUpperCase();
+}
+
+function renderAvatarInto(container, avatarDataUrl, name) {
+  if (!container) return;
+  container.innerHTML = "";
+  if (avatarDataUrl && avatarDataUrl.startsWith("data:image/")) {
+    const img = document.createElement("img");
+    img.src = avatarDataUrl;
+    img.alt = name || "Perfil";
+    container.appendChild(img);
+  } else {
+    container.textContent = getInitials(name);
+  }
+}
+
+function syncProfileWithServerAndHeader() {
+  if (!profileSettings) return;
+  elDeviceSubtitle.textContent = `${profileSettings.displayName} · v${sysInfo.version || "1.0.3"}`;
+  sendSignal({
+    type: "update-profile",
+    deviceName: profileSettings.displayName,
+    avatar: profileSettings.avatarDataUrl || "",
+  });
+}
+
+function renderProfileSettings(prof) {
+  if (!prof) return;
+  profileSettings = prof;
+
+  elPrivRandomLabel.textContent = prof.randomName;
+  elPrivSystemLabel.textContent = prof.systemName;
+  elPrivCustomNameInput.value = prof.customName || "";
+
+  elPrivNameRandom.checked = prof.nameMode === "random";
+  elPrivNameSystem.checked = prof.nameMode === "system";
+  elPrivNameCustom.checked = prof.nameMode === "custom";
+
+  const isCustomName = prof.nameMode === "custom";
+  elPrivCustomNameInput.disabled = !isCustomName;
+  elBtnPrivSaveName.disabled = !isCustomName;
+
+  elPrivAvatarNone.checked = prof.avatarMode !== "custom";
+  elPrivAvatarCustom.checked = prof.avatarMode === "custom";
+  elBtnPrivClearAvatar.classList.toggle("hidden", !prof.customAvatarDataUrl);
+
+  renderAvatarInto(elPrivAvatarPreview, prof.avatarDataUrl, prof.displayName);
+  elPrivPreviewName.textContent = prof.displayName;
+}
+
+function renderSecuritySettings(cfg) {
+  if (!cfg) return;
+  securitySettings = cfg;
+
+  elSecIntAlways.checked = cfg.interactiveAccess === "always";
+  elSecIntVisible.checked = cfg.interactiveAccess === "visible-only";
+  elSecIntNever.checked = cfg.interactiveAccess === "never";
+
+  elSecUnattended.checked = Boolean(cfg.unattendedEnabled);
+  elSecPwStatus.textContent = cfg.hasUnattendedPassword
+    ? "Contraseña configurada (cifrada localmente)"
+    : "Sin contraseña configurada";
+  elBtnSecTogglePw.textContent = cfg.hasUnattendedPassword ? "Cambiar contraseña" : "Establecer contraseña";
+  elBtnSecClearPw.classList.toggle("hidden", !cfg.hasUnattendedPassword);
+
+  elSecAllowInput.checked = Boolean(cfg.allowInputControl);
+  elSecAllowShortcuts.checked = Boolean(cfg.allowSystemShortcuts);
+  elSecAllowShortcuts.disabled = !cfg.allowInputControl;
+  elSecLockDisconnect.checked = Boolean(cfg.lockWindowsOnDisconnect);
+  elSecRegenIdDisconnect.checked = Boolean(cfg.regenerateIdOnDisconnect);
+
+  elSecWhitelistEnabled.checked = Boolean(cfg.whitelistEnabled);
+  elSecWhitelistControls.classList.toggle("disabled", !cfg.whitelistEnabled);
+  renderWhitelistItems(cfg.whitelistEntries || []);
+
+  elSecIdleEnabled.checked = Boolean(cfg.idleDisconnectEnabled);
+  elSecIdleMinutes.value = String(cfg.idleDisconnectMinutes || 10);
+  elSecIdleMinutes.disabled = !cfg.idleDisconnectEnabled;
+}
+
+function renderWhitelistItems(entries) {
+  elSecWhitelistList.innerHTML = "";
+  if (!entries.length) {
+    const empty = document.createElement("li");
+    empty.className = "whitelist-empty";
+    empty.textContent = "No hay equipos agregados en la lista.";
+    elSecWhitelistList.appendChild(empty);
+    return;
+  }
+
+  entries.forEach((entry) => {
+    const li = document.createElement("li");
+    li.className = "whitelist-item";
+
+    const span = document.createElement("span");
+    span.textContent = entry;
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "link-btn";
+    delBtn.textContent = "Quitar";
+    delBtn.addEventListener("click", async () => {
+      const next = (securitySettings?.whitelistEntries || []).filter((x) => x !== entry);
+      const updated = await api.securityUpdate({ whitelistEntries: next });
+      renderSecuritySettings(updated);
+    });
+
+    li.appendChild(span);
+    li.appendChild(delBtn);
+    elSecWhitelistList.appendChild(li);
+  });
+}
+
+elBtnOpenSettings.addEventListener("click", async () => {
+  const opening = elSettingsView.classList.contains("hidden");
+  if (opening) {
+    const [cfg, prof] = await Promise.all([api.securityGet(), api.profileGet()]);
+    renderSecuritySettings(cfg);
+    renderProfileSettings(prof);
+    renderAudioSettings();
+    refreshAudioDeviceLists();
+  }
+  toggleSettingsView(opening);
+});
+
+document.getElementById("btn-settings-back").addEventListener("click", () => {
+  toggleSettingsView(false);
+});
+
+document.querySelectorAll(".settings-tab").forEach((btn) => {
+  btn.addEventListener("click", () => switchSettingsTab(btn.dataset.tab));
+});
+
+[elSecIntAlways, elSecIntVisible, elSecIntNever].forEach((radio) => {
+  radio.addEventListener("change", async () => {
+    if (!radio.checked) return;
+    const updated = await api.securityUpdate({ interactiveAccess: radio.value });
+    renderSecuritySettings(updated);
+  });
+});
+
+elSecUnattended.addEventListener("change", async () => {
+  if (elSecUnattended.checked && !securitySettings?.hasUnattendedPassword) {
+    // Open password editor so user sets a password before enabling
+    elSecUnattended.checked = false;
+    elSecPwEditor.classList.remove("hidden");
+    elSecPwInput.focus();
+    return;
+  }
+  const updated = await api.securityUpdate({ unattendedEnabled: elSecUnattended.checked });
+  renderSecuritySettings(updated);
+});
+
+elBtnSecTogglePw.addEventListener("click", () => {
+  elSecPwError.classList.add("hidden");
+  elSecPwInput.value = "";
+  elSecPwConfirm.value = "";
+  elSecPwEditor.classList.toggle("hidden");
+  if (!elSecPwEditor.classList.contains("hidden")) elSecPwInput.focus();
+});
+
+document.getElementById("btn-sec-cancel-pw").addEventListener("click", () => {
+  elSecPwEditor.classList.add("hidden");
+  elSecPwError.classList.add("hidden");
+});
+
+document.getElementById("btn-sec-save-pw").addEventListener("click", async () => {
+  const p1 = elSecPwInput.value.trim();
+  const p2 = elSecPwConfirm.value.trim();
+  if (p1.length < 4) {
+    elSecPwError.textContent = "La contraseña debe tener al menos 4 caracteres.";
+    elSecPwError.classList.remove("hidden");
+    return;
+  }
+  if (p1 !== p2) {
+    elSecPwError.textContent = "Las contraseñas no coinciden.";
+    elSecPwError.classList.remove("hidden");
+    return;
+  }
+  try {
+    const updated = await api.securitySetPassword(p1);
+    renderSecuritySettings(updated);
+    elSecPwEditor.classList.add("hidden");
+    elSecPwError.classList.add("hidden");
+    showToast("Contraseña de acceso no vigilado guardada");
+  } catch (err) {
+    elSecPwError.textContent = err?.message || "No se pudo guardar la contraseña.";
+    elSecPwError.classList.remove("hidden");
+  }
+});
+
+elBtnSecClearPw.addEventListener("click", async () => {
+  const updated = await api.securityClearPassword();
+  renderSecuritySettings(updated);
+  elSecPwEditor.classList.add("hidden");
+  showToast("Contraseña eliminada");
+});
+
+elSecAllowInput.addEventListener("change", async () => {
+  const updated = await api.securityUpdate({ allowInputControl: elSecAllowInput.checked });
+  renderSecuritySettings(updated);
+});
+
+elSecAllowShortcuts.addEventListener("change", async () => {
+  const updated = await api.securityUpdate({ allowSystemShortcuts: elSecAllowShortcuts.checked });
+  renderSecuritySettings(updated);
+});
+
+elSecLockDisconnect.addEventListener("change", async () => {
+  const updated = await api.securityUpdate({ lockWindowsOnDisconnect: elSecLockDisconnect.checked });
+  renderSecuritySettings(updated);
+});
+
+elSecRegenIdDisconnect.addEventListener("change", async () => {
+  const updated = await api.securityUpdate({ regenerateIdOnDisconnect: elSecRegenIdDisconnect.checked });
+  renderSecuritySettings(updated);
+});
+
+elSecWhitelistEnabled.addEventListener("change", async () => {
+  const updated = await api.securityUpdate({ whitelistEnabled: elSecWhitelistEnabled.checked });
+  renderSecuritySettings(updated);
+});
+
+async function addWhitelistEntry() {
+  const val = elSecWhitelistInput.value.trim();
+  if (!val) return;
+  const next = [...(securitySettings?.whitelistEntries || []), val];
+  const updated = await api.securityUpdate({ whitelistEntries: next });
+  elSecWhitelistInput.value = "";
+  renderSecuritySettings(updated);
+}
+
+document.getElementById("btn-sec-whitelist-add").addEventListener("click", addWhitelistEntry);
+elSecWhitelistInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    addWhitelistEntry();
+  }
+});
+
+elSecIdleEnabled.addEventListener("change", async () => {
+  const updated = await api.securityUpdate({ idleDisconnectEnabled: elSecIdleEnabled.checked });
+  renderSecuritySettings(updated);
+});
+
+document.getElementById("btn-sec-idle-apply").addEventListener("click", async () => {
+  const mins = Math.max(1, Math.min(240, Math.round(Number(elSecIdleMinutes.value) || 10)));
+  const updated = await api.securityUpdate({ idleDisconnectMinutes: mins });
+  renderSecuritySettings(updated);
+  showToast(`Límite de inactividad: ${mins} min`);
+});
+
+elGenAutoStart.addEventListener("change", async () => {
+  const actual = await api.setAutoStart(elGenAutoStart.checked);
+  elGenAutoStart.checked = actual;
+  showToast(actual ? "Inicio automático con Windows activado" : "Inicio automático desactivado");
+});
+
+elGenAutoUpdate.addEventListener("change", async () => {
+  const mode = elGenAutoUpdate.checked ? "auto" : "notify";
+  if (mode === "notify") cancelAutoInstallCountdown();
+  else bannerDismissedForVersion = null;
+  const st = await api.updaterSetMode(mode);
+  renderUpdateState(st);
+});
+
+document.getElementById("btn-gen-check-updates").addEventListener("click", async () => {
+  elUpdateModal.classList.remove("hidden");
+  await api.updaterCheck();
+});
+
+// Privacy Tab Event Wiring
+[elPrivNameRandom, elPrivNameSystem, elPrivNameCustom].forEach((radio) => {
+  radio.addEventListener("change", async () => {
+    if (!radio.checked) return;
+    const updated = await api.profileUpdate({ nameMode: radio.value });
+    renderProfileSettings(updated);
+    syncProfileWithServerAndHeader();
+    if (radio.value === "custom") {
+      elPrivCustomNameInput.focus();
+    }
+  });
+});
+
+document.getElementById("btn-priv-regen-name").addEventListener("click", async () => {
+  const updated = await api.profileUpdate({ nameMode: "random", regenerateRandom: true });
+  renderProfileSettings(updated);
+  syncProfileWithServerAndHeader();
+  showToast(`Nuevo nombre: ${updated.displayName}`);
+});
+
+async function saveCustomDisplayName() {
+  const val = elPrivCustomNameInput.value.trim();
+  if (!val) {
+    showToast("Escribe un nombre personalizado");
+    return;
+  }
+  const updated = await api.profileUpdate({ nameMode: "custom", customName: val });
+  renderProfileSettings(updated);
+  syncProfileWithServerAndHeader();
+  showToast("Nombre guardado");
+}
+
+elBtnPrivSaveName.addEventListener("click", saveCustomDisplayName);
+elPrivCustomNameInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    saveCustomDisplayName();
+  }
+});
+
+elPrivAvatarNone.addEventListener("change", async () => {
+  if (!elPrivAvatarNone.checked) return;
+  const updated = await api.profileUpdate({ avatarMode: "none" });
+  renderProfileSettings(updated);
+  syncProfileWithServerAndHeader();
+});
+
+elPrivAvatarCustom.addEventListener("change", async () => {
+  if (!elPrivAvatarCustom.checked) return;
+  if (!profileSettings?.customAvatarDataUrl) {
+    await pickProfileAvatar();
+    return;
+  }
+  const updated = await api.profileUpdate({ avatarMode: "custom" });
+  renderProfileSettings(updated);
+  syncProfileWithServerAndHeader();
+});
+
+async function pickProfileAvatar() {
+  try {
+    const res = await api.profilePickAvatar();
+    renderProfileSettings(res.profile);
+    if (!res.canceled) {
+      syncProfileWithServerAndHeader();
+      showToast("Foto de perfil actualizada");
+    }
+  } catch (err) {
+    showToast(err?.message || "No se pudo cargar la imagen");
+  }
+}
+
+elBtnPrivPickAvatar.addEventListener("click", pickProfileAvatar);
+
+elBtnPrivClearAvatar.addEventListener("click", async () => {
+  const updated = await api.profileUpdate({ clearCustomAvatar: true });
+  renderProfileSettings(updated);
+  syncProfileWithServerAndHeader();
+  showToast("Foto de perfil eliminada");
+});
+
+// Audio Tab Helpers & Event Wiring
+function updateViewerMuteButton() {
+  const muted = viewerSessionMuted || audioSettings.playbackMode === "off" || audioSettings.volume === 0;
+  elBtnViewerMute.textContent = muted ? "🔇" : "🔊";
+  elBtnViewerMute.title = muted ? "Activar sonido remoto" : "Silenciar sonido remoto";
+}
+
+async function applyViewerAudioOutput() {
+  const shouldMute = viewerSessionMuted || audioSettings.playbackMode === "off" || audioSettings.volume === 0;
+  elRemoteVideo.muted = shouldMute;
+  elRemoteVideo.volume = Math.max(0, Math.min(1, (audioSettings.volume || 0) / 100));
+  updateViewerMuteButton();
+
+  if (typeof elRemoteVideo.setSinkId === "function") {
+    const sinkId =
+      audioSettings.playbackMode === "device" && audioSettings.playbackDeviceId
+        ? audioSettings.playbackDeviceId
+        : "default";
+    try {
+      await elRemoteVideo.setSinkId(sinkId);
+    } catch {
+      // fallback silently to default output
+    }
+  }
+}
+
+function renderAudioSettings() {
+  elAudioTxOff.checked = audioSettings.transmitMode === "off";
+  elAudioTxSystem.checked = audioSettings.transmitMode === "system";
+  elAudioTxDevice.checked = audioSettings.transmitMode === "device";
+  elSelectAudioTx.disabled = audioSettings.transmitMode !== "device";
+
+  elAudioRxOff.checked = audioSettings.playbackMode === "off";
+  elAudioRxDefault.checked = audioSettings.playbackMode === "default";
+  elAudioRxDevice.checked = audioSettings.playbackMode === "device";
+  elSelectAudioRx.disabled = audioSettings.playbackMode !== "device";
+
+  elInputAudioVolume.value = String(audioSettings.volume);
+  elInputAudioVolume.disabled = audioSettings.playbackMode === "off";
+  elAudioVolumeLabel.textContent = `${audioSettings.volume}%`;
+}
+
+async function refreshAudioDeviceLists() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+  try {
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    const inputs = devices.filter((d) => d.kind === "audioinput");
+    const outputs = devices.filter((d) => d.kind === "audiooutput");
+
+    elSelectAudioTx.innerHTML = "";
+    if (!inputs.length) {
+      const opt = document.createElement("option");
+      opt.value = "";
+      opt.textContent = "Sin dispositivos de entrada detectados";
+      elSelectAudioTx.appendChild(opt);
+    } else {
+      inputs.forEach((d, idx) => {
+        const opt = document.createElement("option");
+        opt.value = d.deviceId;
+        opt.textContent = d.label || `Entrada de audio ${idx + 1}`;
+        if (d.deviceId === audioSettings.transmitDeviceId) opt.selected = true;
+        elSelectAudioTx.appendChild(opt);
+      });
+      if (!audioSettings.transmitDeviceId && inputs[0]) {
+        audioSettings.transmitDeviceId = inputs[0].deviceId;
+      }
+    }
+
+    elSelectAudioRx.innerHTML = "";
+    if (!outputs.length) {
+      const opt = document.createElement("option");
+      opt.value = "default";
+      opt.textContent = "Dispositivo predeterminado de Windows";
+      elSelectAudioRx.appendChild(opt);
+    } else {
+      outputs.forEach((d, idx) => {
+        const opt = document.createElement("option");
+        opt.value = d.deviceId;
+        opt.textContent = d.label || `Salida de audio ${idx + 1}`;
+        if (d.deviceId === audioSettings.playbackDeviceId) opt.selected = true;
+        elSelectAudioRx.appendChild(opt);
+      });
+      if (!audioSettings.playbackDeviceId && outputs[0]) {
+        audioSettings.playbackDeviceId = outputs[0].deviceId;
+      }
+    }
+  } catch (err) {
+    console.warn("[Audio] No se pudieron listar dispositivos:", err.message);
+  }
+}
+
+[elAudioTxOff, elAudioTxSystem, elAudioTxDevice].forEach((radio) => {
+  radio.addEventListener("change", () => {
+    if (!radio.checked) return;
+    audioSettings.transmitMode = radio.value;
+    saveAudioSettings();
+    renderAudioSettings();
+  });
+});
+
+elSelectAudioTx.addEventListener("change", () => {
+  audioSettings.transmitDeviceId = elSelectAudioTx.value;
+  saveAudioSettings();
+});
+
+[elAudioRxOff, elAudioRxDefault, elAudioRxDevice].forEach((radio) => {
+  radio.addEventListener("change", () => {
+    if (!radio.checked) return;
+    audioSettings.playbackMode = radio.value;
+    viewerSessionMuted = audioSettings.playbackMode === "off";
+    saveAudioSettings();
+    renderAudioSettings();
+    applyViewerAudioOutput();
+  });
+});
+
+elSelectAudioRx.addEventListener("change", () => {
+  audioSettings.playbackDeviceId = elSelectAudioRx.value;
+  saveAudioSettings();
+  applyViewerAudioOutput();
+});
+
+elInputAudioVolume.addEventListener("input", () => {
+  audioSettings.volume = Math.max(0, Math.min(100, Number(elInputAudioVolume.value) || 0));
+  elAudioVolumeLabel.textContent = `${audioSettings.volume}%`;
+  saveAudioSettings();
+  applyViewerAudioOutput();
+});
+
+document.getElementById("btn-audio-refresh-devices").addEventListener("click", async () => {
+  await refreshAudioDeviceLists();
+  showToast("Dispositivos de audio actualizados");
+});
+
 // ---------- Boot ----------
 async function init() {
   sysInfo = await api.getSystemInfo();
-  elDeviceSubtitle.textContent = `${sysInfo.hostname} · v${sysInfo.version || "1.0.3"}`;
+  elGenAppVersion.textContent = `Costamed Remote v${sysInfo.version || "1.0.3"}`;
+  elGenAutoStart.checked = Boolean(sysInfo.autoStart);
+  elGenAutoStart.disabled = !sysInfo.isPackaged;
+
   elMyPin.textContent = myPin;
+  const savedPinPref = localStorage.getItem("costamed.pinEnabled");
+  if (savedPinPref !== null) {
+    elChkAutoPin.checked = savedPinPref === "1";
+  }
+
+  saveAudioSettings();
+  renderAudioSettings();
+
+  const [secCfg, profCfg] = await Promise.all([api.securityGet(), api.profileGet()]);
+  renderSecuritySettings(secCfg);
+  renderProfileSettings(profCfg);
+  elDeviceSubtitle.textContent = `${profCfg.displayName} · v${sysInfo.version || "1.0.3"}`;
 
   // Always connect automatically to the managed Costamed Remote signaling server
   serverUrl = sysInfo.defaultServerUrl || "wss://costamed-remote-signaling.onrender.com";

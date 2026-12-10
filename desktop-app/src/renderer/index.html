@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src ws: wss: http: https:;"
+      content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src ws: wss: http: https:;"
     />
     <title>Costamed Remote</title>
     <link rel="stylesheet" href="styles.css" />
@@ -34,6 +34,11 @@
           <button id="btn-open-updates" class="topbar-btn" title="Actualizaciones">
             <span class="update-dot hidden" id="update-btn-dot"></span>
             <span id="update-btn-label">Actualizaciones</span>
+          </button>
+          <button id="btn-open-settings" class="topbar-icon-btn" title="Ajustes" aria-label="Ajustes">
+            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M3 5h14M3 10h14M3 15h14" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+            </svg>
           </button>
         </div>
       </header>
@@ -111,28 +116,13 @@
               />
             </div>
 
-            <div class="two-col">
-              <div class="field-group">
-                <label for="input-remote-pin" class="field-label">PIN (opcional)</label>
-                <input
-                  id="input-remote-pin"
-                  class="control-input"
-                  type="text"
-                  inputmode="numeric"
-                  maxlength="6"
-                  placeholder="Opcional"
-                  autocomplete="off"
-                />
-              </div>
-
-              <div class="field-group">
-                <label for="select-quality" class="field-label">Calidad</label>
-                <select id="select-quality" class="control-input">
-                  <option value="low-latency" selected>Baja latencia (60 FPS)</option>
-                  <option value="balanced">Equilibrado (HD)</option>
-                  <option value="sharp">Alta nitidez</option>
-                </select>
-              </div>
+            <div class="field-group">
+              <label for="select-quality" class="field-label">Calidad</label>
+              <select id="select-quality" class="control-input">
+                <option value="low-latency" selected>Baja latencia (60 FPS)</option>
+                <option value="balanced">Equilibrado (HD)</option>
+                <option value="sharp">Alta nitidez</option>
+              </select>
             </div>
 
             <div id="connect-feedback" class="feedback hidden"></div>
@@ -143,6 +133,348 @@
           </form>
         </section>
       </main>
+
+      <!-- Settings View (Clean Sidebar Layout inspired by native desktop apps) -->
+      <section id="settings-view" class="settings-view hidden">
+        <aside class="settings-sidebar">
+          <div class="settings-sidebar-header">
+            <button id="btn-settings-back" class="btn-back" type="button">← Volver</button>
+            <div class="settings-sidebar-title">Ajustes</div>
+          </div>
+
+          <nav class="settings-nav">
+            <button class="settings-tab active" data-tab="security" type="button">
+              <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <rect x="4" y="9" width="12" height="8" rx="2" stroke="currentColor" stroke-width="1.6" />
+                <path d="M7 9V6.5a3 3 0 0 1 6 0V9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+              </svg>
+              <span>Seguridad</span>
+            </button>
+            <button class="settings-tab" data-tab="privacy" type="button">
+              <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <circle cx="6.5" cy="11.5" r="2.7" stroke="currentColor" stroke-width="1.6" />
+                <circle cx="13.5" cy="11.5" r="2.7" stroke="currentColor" stroke-width="1.6" />
+                <path d="M9.2 11.2h1.6M3.8 11l-1.3-2M16.2 11l1.3-2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+              </svg>
+              <span>Privacidad</span>
+            </button>
+            <button class="settings-tab" data-tab="audio" type="button">
+              <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <path d="M4 8.2h2.8L11 4.8v10.4L6.8 11.8H4a1 1 0 0 1-1-1V9.2a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" />
+                <path d="M13.8 7.5a3.8 3.8 0 0 1 0 5M15.8 5.4a6.8 6.8 0 0 1 0 9.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+              </svg>
+              <span>Sonido</span>
+            </button>
+            <button class="settings-tab" data-tab="general" type="button">
+              <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <circle cx="10" cy="10" r="3" stroke="currentColor" stroke-width="1.6" />
+                <path
+                  d="M10 3.2v1.6M10 15.2v1.6M3.2 10h1.6M15.2 10h1.6M5.2 5.2l1.1 1.1M13.7 13.7l1.1 1.1M14.8 5.2l-1.1 1.1M6.3 13.7l-1.1 1.1"
+                  stroke="currentColor"
+                  stroke-width="1.6"
+                  stroke-linecap="round"
+                />
+              </svg>
+              <span>General</span>
+            </button>
+          </nav>
+        </aside>
+
+        <div class="settings-content">
+          <!-- Tab: Seguridad -->
+          <div id="tab-security" class="settings-pane">
+            <h2 class="settings-pane-title">Seguridad</h2>
+
+            <!-- Acceso interactivo -->
+            <div class="settings-card">
+              <h3>Acceso interactivo</h3>
+              <div class="settings-options">
+                <label class="radio-line">
+                  <input type="radio" name="sec-interactive" value="always" id="sec-int-always" checked />
+                  <span>Permitir siempre solicitudes de conexión</span>
+                </label>
+                <label class="radio-line">
+                  <input type="radio" name="sec-interactive" value="visible-only" id="sec-int-visible" />
+                  <span>Solo aceptar si la ventana de Costamed Remote está visible</span>
+                </label>
+                <label class="radio-line">
+                  <input type="radio" name="sec-interactive" value="never" id="sec-int-never" />
+                  <span>Rechazar siempre solicitudes de conexión</span>
+                </label>
+              </div>
+            </div>
+
+            <!-- Acceso no vigilado -->
+            <div class="settings-card">
+              <h3>Acceso no vigilado</h3>
+              <label class="checkbox-line">
+                <input type="checkbox" id="sec-unattended-enabled" />
+                <span>Permitir acceso sin supervisión mediante contraseña fija</span>
+              </label>
+
+              <div class="unattended-actions">
+                <span id="sec-password-status" class="muted-text">Sin contraseña configurada</span>
+                <div class="inline-actions">
+                  <button id="btn-sec-toggle-pw" class="btn btn-secondary btn-sm" type="button">
+                    Establecer contraseña
+                  </button>
+                  <button id="btn-sec-clear-pw" class="btn btn-ghost btn-sm hidden" type="button">
+                    Quitar
+                  </button>
+                </div>
+              </div>
+
+              <div id="sec-pw-editor" class="pw-editor hidden">
+                <div class="two-col">
+                  <input
+                    id="sec-pw-input"
+                    class="control-input"
+                    type="password"
+                    placeholder="Nueva contraseña (mín. 4 caracteres)"
+                    autocomplete="new-password"
+                  />
+                  <input
+                    id="sec-pw-confirm"
+                    class="control-input"
+                    type="password"
+                    placeholder="Confirmar contraseña"
+                    autocomplete="new-password"
+                  />
+                </div>
+                <div id="sec-pw-error" class="feedback error hidden"></div>
+                <div class="inline-actions">
+                  <button id="btn-sec-save-pw" class="btn btn-primary btn-sm" type="button">Guardar contraseña</button>
+                  <button id="btn-sec-cancel-pw" class="btn btn-ghost btn-sm" type="button">Cancelar</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Permisos de sesión entrante -->
+            <div class="settings-card">
+              <h3>Permisos de sesión entrante</h3>
+              <div class="settings-options">
+                <label class="checkbox-line">
+                  <input type="checkbox" id="sec-allow-input" checked />
+                  <span>Permitir controlar el teclado y el ratón de este equipo</span>
+                </label>
+                <label class="checkbox-line indent-line">
+                  <input type="checkbox" id="sec-allow-shortcuts" checked />
+                  <span>Permitir atajos del sistema (Alt+Tab, tecla Windows, Admin. de tareas)</span>
+                </label>
+                <label class="checkbox-line">
+                  <input type="checkbox" id="sec-lock-on-disconnect" />
+                  <span>Bloquear mi sesión de Windows al finalizar la conexión remota</span>
+                </label>
+                <label class="checkbox-line">
+                  <input type="checkbox" id="sec-regen-id-disconnect" />
+                  <span>Generar un nuevo ID automáticamente al terminar una sesión</span>
+                </label>
+              </div>
+            </div>
+
+            <!-- Restricción de acceso -->
+            <div class="settings-card">
+              <h3>Restricción de acceso</h3>
+              <label class="checkbox-line">
+                <input type="checkbox" id="sec-whitelist-enabled" />
+                <span>Restringir el acceso solo a los siguientes equipos autorizados</span>
+              </label>
+
+              <div id="sec-whitelist-controls" class="whitelist-box">
+                <div class="whitelist-input-row">
+                  <input
+                    id="sec-whitelist-input"
+                    class="control-input"
+                    type="text"
+                    placeholder="Nombre de equipo, comodín (ej. PLY*, SISTEMAS*) o ID"
+                    spellcheck="false"
+                  />
+                  <button id="btn-sec-whitelist-add" class="btn btn-secondary btn-sm" type="button">Agregar</button>
+                </div>
+                <ul id="sec-whitelist-list" class="whitelist-list"></ul>
+                <p class="helper-hint">
+                  Se admiten comodines como <code>*</code> y <code>?</code> (ejemplo: <code>PLY*</code> o
+                  <code>CZM1077</code>).
+                </p>
+              </div>
+            </div>
+
+            <!-- Desconexión automática -->
+            <div class="settings-card">
+              <h3>Desconexión automática</h3>
+              <label class="checkbox-line">
+                <input type="checkbox" id="sec-idle-enabled" />
+                <span>Cerrar sesiones entrantes automáticamente por inactividad</span>
+              </label>
+              <div class="idle-row">
+                <label for="sec-idle-minutes" class="muted-text">Límite de tiempo (minutos):</label>
+                <input id="sec-idle-minutes" class="control-input idle-input" type="number" min="1" max="240" value="10" />
+                <button id="btn-sec-idle-apply" class="btn btn-secondary btn-sm" type="button">Aplicar</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab: Privacidad -->
+          <div id="tab-privacy" class="settings-pane hidden">
+            <h2 class="settings-pane-title">Privacidad</h2>
+
+            <!-- Nombre de usuario -->
+            <div class="settings-card">
+              <h3>Nombre de usuario</h3>
+              <div class="settings-options">
+                <div class="row-between">
+                  <label class="radio-line">
+                    <input type="radio" name="priv-name-mode" value="random" id="priv-name-random" checked />
+                    <span>Nombre aleatorio: <strong id="priv-random-label">Usuario-0000</strong></span>
+                  </label>
+                  <button id="btn-priv-regen-name" class="link-btn" type="button">Generar otro</button>
+                </div>
+
+                <label class="radio-line">
+                  <input type="radio" name="priv-name-mode" value="system" id="priv-name-system" />
+                  <span>Nombre de usuario de la cuenta (<span id="priv-system-label" class="muted-text">Windows</span>)</span>
+                </label>
+
+                <label class="radio-line">
+                  <input type="radio" name="priv-name-mode" value="custom" id="priv-name-custom" />
+                  <span>Personalizado</span>
+                </label>
+
+                <div class="custom-name-row">
+                  <input
+                    id="priv-custom-name-input"
+                    class="control-input"
+                    type="text"
+                    maxlength="48"
+                    placeholder="Ej. Ing. Cruz"
+                    autocomplete="off"
+                  />
+                  <button id="btn-priv-save-name" class="btn btn-secondary btn-sm" type="button">Guardar</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Imagen de usuario -->
+            <div class="settings-card">
+              <h3>Imagen de usuario</h3>
+              <div class="avatar-settings-grid">
+                <div class="settings-options">
+                  <label class="radio-line">
+                    <input type="radio" name="priv-avatar-mode" value="none" id="priv-avatar-none" checked />
+                    <span>Ninguna</span>
+                  </label>
+                  <label class="radio-line">
+                    <input type="radio" name="priv-avatar-mode" value="custom" id="priv-avatar-custom" />
+                    <span>Personalizada</span>
+                  </label>
+                  <div class="inline-actions">
+                    <button id="btn-priv-pick-avatar" class="btn btn-secondary btn-sm" type="button">
+                      Seleccionar...
+                    </button>
+                    <button id="btn-priv-clear-avatar" class="btn btn-ghost btn-sm hidden" type="button">
+                      Quitar foto
+                    </button>
+                  </div>
+                </div>
+
+                <div class="avatar-preview-panel">
+                  <div id="priv-avatar-preview" class="avatar-box avatar-lg"></div>
+                  <div id="priv-preview-name" class="avatar-preview-caption">Usuario-0000</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab: Sonido -->
+          <div id="tab-audio" class="settings-pane hidden">
+            <div class="row-between">
+              <h2 class="settings-pane-title">Sonido</h2>
+              <button id="btn-audio-refresh-devices" class="link-btn" type="button">Actualizar dispositivos</button>
+            </div>
+
+            <!-- Transmisión (este equipo -> usuario remoto) -->
+            <div class="settings-card">
+              <h3>Transmisión</h3>
+              <div class="settings-options">
+                <label class="radio-line">
+                  <input type="radio" name="audio-tx-mode" value="off" id="audio-tx-off" />
+                  <span>Desactivar</span>
+                </label>
+                <label class="radio-line">
+                  <input type="radio" name="audio-tx-mode" value="system" id="audio-tx-system" checked />
+                  <span>Transmitir sonido del sistema (salida de Windows)</span>
+                </label>
+                <label class="radio-line">
+                  <input type="radio" name="audio-tx-mode" value="device" id="audio-tx-device" />
+                  <span>Seleccionar dispositivo de entrada</span>
+                </label>
+                <div class="audio-device-row">
+                  <select id="select-audio-tx-device" class="control-input"></select>
+                </div>
+              </div>
+            </div>
+
+            <!-- Reproducción (usuario remoto -> este equipo) -->
+            <div class="settings-card">
+              <h3>Reproducción</h3>
+              <div class="settings-options">
+                <label class="radio-line">
+                  <input type="radio" name="audio-rx-mode" value="off" id="audio-rx-off" />
+                  <span>Desactivar</span>
+                </label>
+                <label class="radio-line">
+                  <input type="radio" name="audio-rx-mode" value="default" id="audio-rx-default" checked />
+                  <span>Usar dispositivo de salida predeterminado</span>
+                </label>
+                <label class="radio-line">
+                  <input type="radio" name="audio-rx-mode" value="device" id="audio-rx-device" />
+                  <span>Seleccionar dispositivo de salida</span>
+                </label>
+                <div class="audio-device-row">
+                  <select id="select-audio-rx-device" class="control-input"></select>
+                </div>
+                <div class="volume-row">
+                  <label for="input-audio-volume" class="muted-text">Volumen remoto:</label>
+                  <input id="input-audio-volume" type="range" min="0" max="100" value="100" />
+                  <span id="audio-volume-label" class="volume-value">100%</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab: General -->
+          <div id="tab-general" class="settings-pane hidden">
+            <h2 class="settings-pane-title">General</h2>
+
+            <div class="settings-card">
+              <h3>Inicio y actualizaciones</h3>
+              <div class="settings-options">
+                <label class="checkbox-line">
+                  <input type="checkbox" id="gen-autostart" />
+                  <span>Iniciar Costamed Remote con Windows (oculto en la bandeja del sistema)</span>
+                </label>
+                <label class="checkbox-line">
+                  <input type="checkbox" id="gen-auto-update" />
+                  <span>Buscar e instalar actualizaciones automáticamente una vez al día</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="settings-card">
+              <h3>Acerca de</h3>
+              <div class="row-between">
+                <div>
+                  <strong id="gen-app-version">Costamed Remote v1.0.3</strong>
+                  <div class="muted-text">Compatible con Windows 10 y Windows 11</div>
+                </div>
+                <button id="btn-gen-check-updates" class="btn btn-secondary btn-sm" type="button">
+                  Revisar actualizaciones
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
 
       <!-- Toast -->
       <div id="toast" class="toast hidden"></div>
@@ -183,15 +515,58 @@
       </div>
     </div>
 
+    <!-- On-demand Remote PIN Prompt Modal -->
+    <div id="pin-modal" class="modal-backdrop hidden">
+      <form id="pin-modal-form" class="modal-dialog modal-pin">
+        <div class="modal-top">
+          <h3>PIN de acceso</h3>
+          <button id="btn-close-pin-modal" type="button" class="icon-close" title="Cerrar" aria-label="Cerrar">×</button>
+        </div>
+
+        <div class="incoming-peer peer-with-avatar">
+          <div id="pin-peer-avatar" class="avatar-box avatar-md"></div>
+          <div class="peer-meta">
+            <strong id="pin-peer-name">Equipo remoto</strong>
+            <span id="pin-peer-id">000 000 000</span>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label for="input-modal-pin" class="field-label" id="pin-modal-label">Ingresa el PIN temporal o contraseña</label>
+          <input
+            id="input-modal-pin"
+            class="input-pin-modal"
+            type="password"
+            maxlength="32"
+            placeholder="PIN o contraseña"
+            autocomplete="off"
+          />
+        </div>
+
+        <div id="pin-modal-error" class="feedback error hidden"></div>
+
+        <div class="pin-modal-footer">
+          <button id="btn-pin-ask-approval" type="button" class="link-btn">Pedir permiso sin PIN</button>
+          <div class="modal-footer">
+            <button id="btn-pin-cancel" type="button" class="btn btn-secondary">Cancelar</button>
+            <button id="btn-pin-submit" type="submit" class="btn btn-primary">Conectar</button>
+          </div>
+        </div>
+      </form>
+    </div>
+
     <!-- Incoming Connection Modal -->
     <div id="incoming-modal" class="modal-backdrop hidden">
       <div class="modal-dialog">
         <div class="modal-top">
           <h3>Solicitud de conexión</h3>
         </div>
-        <div class="incoming-peer">
-          <strong id="incoming-peer-name">Equipo Windows</strong>
-          <span id="incoming-peer-id">000 000 000</span>
+        <div class="incoming-peer peer-with-avatar">
+          <div id="incoming-peer-avatar" class="avatar-box avatar-md"></div>
+          <div class="peer-meta">
+            <strong id="incoming-peer-name">Equipo Windows</strong>
+            <span id="incoming-peer-id">000 000 000</span>
+          </div>
         </div>
         <p class="modal-note">¿Deseas permitir el control remoto de este equipo?</p>
         <div class="modal-footer">
@@ -229,13 +604,14 @@
             <button class="btn-tool" data-combo="ctrl-shift-esc" title="Administrador de tareas">Tareas</button>
           </div>
 
+          <button id="btn-viewer-mute" class="btn-tool" title="Silenciar / Activar sonido remoto">🔊</button>
           <button id="btn-viewer-fullscreen" class="btn-tool" title="Pantalla completa">⛶</button>
           <button id="btn-viewer-disconnect" class="btn btn-danger btn-sm">Desconectar</button>
         </div>
       </div>
 
       <div id="viewer-stage" class="viewer-stage">
-        <video id="remote-video" autoplay playsinline muted tabindex="0"></video>
+        <video id="remote-video" autoplay playsinline tabindex="0"></video>
         <div id="viewer-connecting-mask" class="viewer-mask">
           <div class="spinner"></div>
           <div id="viewer-mask-text">Conectando...</div>

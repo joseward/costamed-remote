@@ -29,8 +29,15 @@ function buildIceServers() {
   return servers;
 }
 
-/** @type {Map<string, { id: string, ws: import('ws').WebSocket, deviceName: string, isAlive: boolean }>} */
+/** @type {Map<string, { id: string, ws: import('ws').WebSocket, deviceName: string, avatar: string, isAlive: boolean }>} */
 const peers = new Map();
+
+function sanitizeAvatar(raw) {
+  if (typeof raw !== "string") return "";
+  if (!raw.startsWith("data:image/")) return "";
+  if (raw.length > 48000) return "";
+  return raw;
+}
 
 function formatId(rawId) {
   return rawId.replace(/(\d{3})(\d{3})(\d{3})/, "$1 $2 $3");
@@ -93,18 +100,22 @@ const wss = new WebSocketServer({ server: httpServer });
 
 wss.on("connection", (ws, req) => {
   let currentId = null;
-  let deviceName = "Equipo Windows";
+  let deviceName = "Usuario";
+  let avatar = "";
   const remoteAddr = req.socket.remoteAddress || "desconocido";
 
-  const registerNewId = (name) => {
+  const registerNewId = (name, nextAvatar) => {
     if (name && typeof name === "string") {
       deviceName = name.trim().slice(0, 64) || deviceName;
+    }
+    if (typeof nextAvatar === "string") {
+      avatar = sanitizeAvatar(nextAvatar);
     }
     if (currentId && peers.has(currentId)) {
       peers.delete(currentId);
     }
     currentId = generateUniqueId();
-    peers.set(currentId, { id: currentId, ws, deviceName, isAlive: true });
+    peers.set(currentId, { id: currentId, ws, deviceName, avatar, isAlive: true });
     console.log(`[+] Registrado ID ${formatId(currentId)} (${deviceName}) desde ${remoteAddr}`);
     sendJson(ws, {
       type: "registered",
@@ -131,12 +142,27 @@ wss.on("connection", (ws, req) => {
 
     switch (msg.type) {
       case "register": {
-        registerNewId(msg.deviceName);
+        registerNewId(msg.deviceName, msg.avatar);
+        break;
+      }
+
+      case "update-profile": {
+        if (typeof msg.deviceName === "string" && msg.deviceName.trim()) {
+          deviceName = msg.deviceName.trim().slice(0, 64);
+        }
+        if (typeof msg.avatar === "string") {
+          avatar = sanitizeAvatar(msg.avatar);
+        }
+        if (currentId && peers.has(currentId)) {
+          const peer = peers.get(currentId);
+          peer.deviceName = deviceName;
+          peer.avatar = avatar;
+        }
         break;
       }
 
       case "regenerate-id": {
-        registerNewId(msg.deviceName || deviceName);
+        registerNewId(msg.deviceName || deviceName, typeof msg.avatar === "string" ? msg.avatar : avatar);
         break;
       }
 
@@ -168,7 +194,9 @@ wss.on("connection", (ws, req) => {
           fromId: currentId,
           fromFormattedId: formatId(currentId),
           fromName: deviceName,
+          fromAvatar: avatar,
           pin: typeof msg.pin === "string" ? msg.pin : "",
+          requestApproval: Boolean(msg.requestApproval),
         });
         break;
       }
@@ -182,7 +210,9 @@ wss.on("connection", (ws, req) => {
           fromId: currentId,
           fromFormattedId: currentId ? formatId(currentId) : "",
           fromName: deviceName,
+          fromAvatar: avatar,
           accepted: Boolean(msg.accepted),
+          status: typeof msg.status === "string" ? msg.status : "",
           reason: msg.reason || "",
         });
         break;

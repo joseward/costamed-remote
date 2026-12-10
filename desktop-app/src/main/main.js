@@ -1,32 +1,34 @@
-const { app, BrowserWindow, desktopCapturer, ipcMain, screen, session, clipboard } = require("electron");
+const { app, BrowserWindow, Menu, Tray, desktopCapturer, ipcMain, nativeImage, screen, session, clipboard } = require("electron");
 const os = require("os");
 const path = require("path");
 const { InputController } = require("./inputController");
 const { UpdateManager } = require("./updateManager");
+const { SecurityManager } = require("./securityManager");
+const { ProfileManager } = require("./profileManager");
 
 let mainWindow = null;
+let tray = null;
+let isQuitting = false;
+let currentSessionId = "";
+
 const inputController = new InputController();
 let updateManager = null;
+let securityManager = null;
+let profileManager = null;
 let selectedCaptureSourceId = null;
 let selectedCaptureDisplayId = null;
+let audioLoopbackEnabled = true;
 
-// Prevent multiple instances during updates
+const startedHidden = process.argv.includes("--hidden");
+
+// Single instance lock: if user launches app again while running in tray, reveal window
 const gotLock = app.requestSingleInstanceLock();
-if (!gotLock) {
-  // Allow second instance ONLY if user explicitly passes --allow-multi (for local testing)
-  if (!process.argv.includes("--allow-multi")) {
-    // Allow local multi-window testing in dev mode; enforce single instance in packaged .exe
-    if (app.isPackaged) {
-      app.quit();
-    }
-  }
+if (!gotLock && !process.argv.includes("--allow-multi") && app.isPackaged) {
+  app.quit();
 }
 
 app.on("second-instance", () => {
-  if (mainWindow) {
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.focus();
-  }
+  showAndFocusWindow();
 });
 
 // Low-latency Chromium / WebRTC tuning for Windows 10+
@@ -35,13 +37,132 @@ app.commandLine.appendSwitch("disable-renderer-backgrounding");
 app.commandLine.appendSwitch("disable-background-timer-throttling");
 app.commandLine.appendSwitch("webrtc-max-cpu-consumption-percentage", "100");
 
-function createWindow() {
-  const iconPath = path.join(__dirname, "..", "..", "assets", "icon.ico");
+function getIconPath(ext = "ico") {
+  return path.join(__dirname, "..", "..", "assets", `icon.${ext}`);
+}
+
+function getAutoStartEnabled() {
+  if (!app.isPackaged) return false;
+  try {
+    return Boolean(
+      app.getLoginItemSettings({
+        path: process.execPath,
+        args: ["--hidden"],
+      }).openAtLogin
+    );
+  } catch {
+    return false;
+  }
+}
+
+function setAutoStartEnabled(enabled) {
+  if (!app.isPackaged) return false;
+  try {
+    app.setLoginItemSettings({
+      openAtLogin: Boolean(enabled),
+      path: process.execPath,
+      args: ["--hidden"],
+    });
+    rebuildTrayMenu();
+    return true;
+  } catch (err) {
+    console.error("[AutoStart] No se pudo configurar inicio con Windows:", err.message);
+    return false;
+  }
+}
+
+function ensureDefaultAutoStart() {
+  if (!app.isPackaged) return;
+  const fs = require("fs");
+  const markerPath = path.join(app.getPath("userData"), "autostart-initialized.json");
+  if (!fs.existsSync(markerPath)) {
+    setAutoStartEnabled(true);
+    try {
+      fs.writeFileSync(markerPath, JSON.stringify({ initializedAt: new Date().toISOString() }), "utf8");
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function showAndFocusWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow(false);
+    return;
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function rebuildTrayMenu() {
+  if (!tray || tray.isDestroyed()) return;
+
+  const autoStart = getAutoStartEnabled();
+  const menuItems = [
+    {
+      label: "Abrir Costamed Remote",
+      click: () => showAndFocusWindow(),
+    },
+  ];
+
+  if (currentSessionId) {
+    menuItems.push({
+      label: `Copiar mi ID (${currentSessionId})`,
+      click: () => clipboard.writeText(currentSessionId),
+    });
+  }
+
+  menuItems.push(
+    { type: "separator" },
+    {
+      label: "Iniciar con Windows",
+      type: "checkbox",
+      checked: autoStart,
+      enabled: app.isPackaged,
+      click: (item) => setAutoStartEnabled(item.checked),
+    },
+    {
+      label: "Revisar actualizaciones",
+      click: () => {
+        showAndFocusWindow();
+        updateManager?.checkForUpdates(true);
+      },
+    },
+    { type: "separator" },
+    {
+      label: "Salir por completo",
+      click: () => {
+        isQuitting = true;
+        app.quit();
+      },
+    }
+  );
+
+  tray.setContextMenu(Menu.buildFromTemplate(menuItems));
+  tray.setToolTip(currentSessionId ? `Costamed Remote · ID: ${currentSessionId}` : "Costamed Remote");
+}
+
+function createTray() {
+  if (tray && !tray.isDestroyed()) return;
+  const icon = nativeImage.createFromPath(getIconPath("ico"));
+  tray = new Tray(icon.isEmpty() ? getIconPath("png") : icon);
+  tray.setToolTip("Costamed Remote");
+
+  tray.on("click", () => showAndFocusWindow());
+  tray.on("double-click", () => showAndFocusWindow());
+
+  rebuildTrayMenu();
+}
+
+function createWindow(hideInitially = false) {
+  const iconPath = getIconPath("ico");
   mainWindow = new BrowserWindow({
     width: 960,
-    height: 620,
+    height: 600,
     minWidth: 820,
-    minHeight: 540,
+    minHeight: 520,
+    show: !hideInitially,
     title: "Costamed Remote",
     icon: iconPath,
     backgroundColor: "#f4f6f8",
@@ -56,6 +177,14 @@ function createWindow() {
   });
 
   mainWindow.loadFile(path.join(__dirname, "..", "renderer", "index.html"));
+
+  // Closing the window hides Costamed Remote to the Windows system tray instead of killing it
+  mainWindow.on("close", (event) => {
+    if (!isQuitting) {
+      event.preventDefault();
+      mainWindow.hide();
+    }
+  });
 
   mainWindow.on("closed", () => {
     mainWindow = null;
@@ -89,10 +218,13 @@ async function getDisplayList() {
 }
 
 app.whenReady().then(() => {
+  ensureDefaultAutoStart();
+  securityManager = new SecurityManager();
+  profileManager = new ProfileManager();
   inputController.start();
 
-  // Hardware-accelerated screen capture handler via Electron DisplayMedia API
-  session.defaultSession.setDisplayMediaRequestHandler(async (_request, callback) => {
+  // Hardware-accelerated screen + optional Windows WASAPI loopback audio capture
+  session.defaultSession.setDisplayMediaRequestHandler(async (request, callback) => {
     try {
       const sources = await desktopCapturer.getSources({
         types: ["screen"],
@@ -113,7 +245,11 @@ app.whenReady().then(() => {
       selectedCaptureSourceId = chosen.id;
       selectedCaptureDisplayId = String(chosen.display_id || screen.getPrimaryDisplay().id);
 
-      callback({ video: chosen });
+      const response = { video: chosen };
+      if (request.audioRequested && audioLoopbackEnabled) {
+        response.audio = "loopback";
+      }
+      callback(response);
     } catch (err) {
       console.error("[Capture] Error al seleccionar pantalla:", err);
       callback({});
@@ -127,32 +263,40 @@ app.whenReady().then(() => {
       }
     },
     onBeforeQuitForUpdate: () => {
+      // Allow real app exit without destroying mainWindow prematurely (so quitAndInstall controls shutdown + relaunch)
+      isQuitting = true;
       updateManager?.stopScheduler();
       inputController.stop();
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.removeAllListeners("close");
-        mainWindow.destroy();
+      if (tray && !tray.isDestroyed()) {
+        tray.destroy();
+        tray = null;
       }
     },
   });
 
-  createWindow();
+  createTray();
+  createWindow(startedHidden);
   updateManager.startDailyScheduler();
 
   app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    showAndFocusWindow();
   });
 });
 
 app.on("window-all-closed", () => {
-  updateManager?.stopScheduler();
-  inputController.stop();
-  if (process.platform !== "darwin") app.quit();
+  if (isQuitting && process.platform !== "darwin") {
+    app.quit();
+  }
 });
 
 app.on("before-quit", () => {
+  isQuitting = true;
   updateManager?.stopScheduler();
   inputController.stop();
+  if (tray && !tray.isDestroyed()) {
+    tray.destroy();
+    tray = null;
+  }
 });
 
 // IPC Handlers
@@ -165,6 +309,7 @@ ipcMain.handle("get-system-info", () => {
     release: os.release(),
     version: app.getVersion(),
     isPackaged: app.isPackaged,
+    autoStart: getAutoStartEnabled(),
     defaultServerUrl: process.env.COSTAMED_SIGNAL_URL || "wss://costamed-remote-signaling.onrender.com",
   };
 });
@@ -179,6 +324,11 @@ ipcMain.handle("select-capture-source", async (_event, { sourceId, displayId }) 
   return { ok: true, sourceId: selectedCaptureSourceId, displayId: selectedCaptureDisplayId };
 });
 
+ipcMain.handle("set-audio-loopback", (_event, enabled) => {
+  audioLoopbackEnabled = Boolean(enabled);
+  return audioLoopbackEnabled;
+});
+
 ipcMain.handle("copy-text", (_event, text) => {
   clipboard.writeText(String(text || ""));
   return true;
@@ -191,6 +341,113 @@ ipcMain.handle("toggle-fullscreen", () => {
   return next;
 });
 
+ipcMain.handle("show-window", () => {
+  showAndFocusWindow();
+  return true;
+});
+
+ipcMain.handle("set-session-id", (_event, formattedId) => {
+  currentSessionId = String(formattedId || "");
+  rebuildTrayMenu();
+  return true;
+});
+
+ipcMain.handle("set-auto-start", (_event, enabled) => {
+  setAutoStartEnabled(Boolean(enabled));
+  return getAutoStartEnabled();
+});
+
+// Security Settings IPC
+ipcMain.handle("security-get", () => securityManager?.getPublicSettings());
+ipcMain.handle("security-update", (_event, patch) => securityManager?.updateSettings(patch));
+ipcMain.handle("security-set-password", (_event, password) => securityManager?.setUnattendedPassword(password));
+ipcMain.handle("security-clear-password", () => securityManager?.clearUnattendedPassword());
+ipcMain.handle("security-lock-windows", () => {
+  securityManager?.lockWindowsWorkstation();
+  return true;
+});
+
+ipcMain.handle("security-evaluate-incoming", (_event, { fromId, fromName, pin, manualApprovalRequested, tempPinEnabled, tempPin }) => {
+  if (!securityManager) return { action: "prompt" };
+  const cfg = securityManager.getPublicSettings();
+
+  // 1. Whitelist restriction
+  if (!securityManager.isPeerAllowedByWhitelist(fromId, fromName)) {
+    return {
+      action: "reject",
+      reason: "Este equipo solo permite conexiones de equipos autorizados en su lista de seguridad.",
+    };
+  }
+
+  // 2. Rate limit protection against brute force
+  const rl = securityManager.checkRateLimit(fromId);
+  if (rl.blocked) {
+    return {
+      action: "reject",
+      reason: `Demasiados intentos fallidos. Espera ${rl.remainingSec} segundos.`,
+    };
+  }
+
+  // 3. Check if caller supplied a secret (temporary PIN or unattended password)
+  const supplied = String(pin || "").trim();
+  const hasAnySecretAuth = Boolean(tempPinEnabled) || Boolean(cfg.unattendedEnabled && cfg.hasUnattendedPassword);
+
+  if (supplied && !manualApprovalRequested) {
+    const matchesTemp = Boolean(tempPinEnabled) && supplied === String(tempPin || "");
+    const matchesUnattended = securityManager.verifyUnattendedPassword(supplied);
+    if (matchesTemp || matchesUnattended) {
+      securityManager.clearFailedAuth(fromId);
+      return {
+        action: "accept",
+        via: matchesUnattended ? "contraseña" : "PIN",
+      };
+    }
+
+    securityManager.recordFailedAuth(fromId);
+    return {
+      action: "pin-invalid",
+      reason: "PIN_INVALID",
+    };
+  }
+
+  // 4. Interactive access policy when no valid credential was supplied
+  if (!manualApprovalRequested && hasAnySecretAuth) {
+    // Allow viewer to enter PIN/unattended password (even if interactive access is restricted, unattended works)
+    return {
+      action: "pin-required",
+      canAskApproval:
+        cfg.interactiveAccess === "always" ||
+        (cfg.interactiveAccess === "visible-only" && Boolean(mainWindow && mainWindow.isVisible() && !mainWindow.isMinimized())),
+      hasUnattended: Boolean(cfg.unattendedEnabled && cfg.hasUnattendedPassword),
+      hasTempPin: Boolean(tempPinEnabled),
+    };
+  }
+
+  if (cfg.interactiveAccess === "never") {
+    return {
+      action: "reject",
+      reason: "Este equipo tiene desactivadas las solicitudes de conexión interactivas.",
+    };
+  }
+
+  if (cfg.interactiveAccess === "visible-only") {
+    const isVisible = Boolean(mainWindow && mainWindow.isVisible() && !mainWindow.isMinimized());
+    if (!isVisible) {
+      return {
+        action: "reject",
+        reason: "Este equipo solo acepta conexiones cuando la ventana de Costamed Remote está visible.",
+      };
+    }
+  }
+
+  return { action: "prompt" };
+});
+
+// Profile / Privacy IPC
+ipcMain.handle("profile-get", () => profileManager?.getPublicProfile());
+ipcMain.handle("profile-update", (_event, patch) => profileManager?.updateProfile(patch));
+ipcMain.handle("profile-pick-avatar", () => profileManager?.pickCustomAvatar(mainWindow));
+
 // Update Center IPC
 ipcMain.handle("updater-get-state", () => updateManager?.getState());
 ipcMain.handle("updater-check", () => updateManager?.checkForUpdates(true));
@@ -199,7 +456,12 @@ ipcMain.handle("updater-install-now", () => updateManager?.quitAndInstallNow());
 ipcMain.handle("updater-set-mode", (_event, mode) => updateManager?.setMode(mode));
 ipcMain.handle("updater-open-releases", () => updateManager?.openReleasesPage());
 
-// Ultra-low-latency fire-and-forget input channel (no round-trip IPC promise)
+// Ultra-low-latency fire-and-forget input channel (enforces host security permissions in Main process)
 ipcMain.on("inject-input", (_event, payload) => {
+  if (securityManager) {
+    const cfg = securityManager.getPublicSettings();
+    if (!cfg.allowInputControl) return;
+    if (payload && payload.t === "combo" && !cfg.allowSystemShortcuts) return;
+  }
   inputController.handleEvent(payload, selectedCaptureDisplayId);
 });

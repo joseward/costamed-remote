@@ -5,9 +5,26 @@ contextBridge.exposeInMainWorld("costamedAPI", {
   getDisplays: () => ipcRenderer.invoke("get-displays"),
   selectCaptureSource: (sourceId, displayId) =>
     ipcRenderer.invoke("select-capture-source", { sourceId, displayId }),
+  setAudioLoopback: (enabled) => ipcRenderer.invoke("set-audio-loopback", enabled),
   copyText: (text) => ipcRenderer.invoke("copy-text", text),
   toggleFullscreen: () => ipcRenderer.invoke("toggle-fullscreen"),
+  showWindow: () => ipcRenderer.invoke("show-window"),
+  setSessionId: (formattedId) => ipcRenderer.invoke("set-session-id", formattedId),
+  setAutoStart: (enabled) => ipcRenderer.invoke("set-auto-start", enabled),
   injectInput: (event) => ipcRenderer.send("inject-input", event),
+
+  // Ajustes de Seguridad
+  securityGet: () => ipcRenderer.invoke("security-get"),
+  securityUpdate: (patch) => ipcRenderer.invoke("security-update", patch),
+  securitySetPassword: (password) => ipcRenderer.invoke("security-set-password", password),
+  securityClearPassword: () => ipcRenderer.invoke("security-clear-password"),
+  securityEvaluateIncoming: (req) => ipcRenderer.invoke("security-evaluate-incoming", req),
+  securityLockWindows: () => ipcRenderer.invoke("security-lock-windows"),
+
+  // Ajustes de Privacidad / Perfil
+  profileGet: () => ipcRenderer.invoke("profile-get"),
+  profileUpdate: (patch) => ipcRenderer.invoke("profile-update", patch),
+  profilePickAvatar: () => ipcRenderer.invoke("profile-pick-avatar"),
 
   // Centro de Actualizaciones (GitHub Releases)
   updaterGetState: () => ipcRenderer.invoke("updater-get-state"),
