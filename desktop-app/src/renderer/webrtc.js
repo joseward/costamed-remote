@@ -24,15 +24,11 @@ export const QUALITY_PRESETS = {
   },
 };
 
-const ICE_CONFIG = {
-  iceServers: [
-    { urls: "stun:stun.l.google.com:19302" },
-    { urls: "stun:stun1.l.google.com:19302" },
-  ],
-  iceCandidatePoolSize: 4,
-  bundlePolicy: "max-bundle",
-  rtcpMuxPolicy: "require",
-};
+const DEFAULT_ICE_SERVERS = [
+  { urls: "stun:stun.l.google.com:19302" },
+  { urls: "stun:stun1.l.google.com:19302" },
+  { urls: "stun:stun.cloudflare.com:3478" },
+];
 
 function preferHardwareCodecs(transceiver) {
   if (!transceiver || typeof transceiver.setCodecPreferences !== "function") return;
@@ -62,9 +58,10 @@ function preferHardwareCodecs(transceiver) {
 }
 
 export class RemoteSession {
-  constructor({ role, peerId, sendSignal, onRemoteStream, onControlMessage, onStateChange, onStats }) {
+  constructor({ role, peerId, iceServers, sendSignal, onRemoteStream, onControlMessage, onStateChange, onStats }) {
     this.role = role; // 'host' | 'viewer'
     this.peerId = peerId;
+    this.iceServers = Array.isArray(iceServers) && iceServers.length ? iceServers : DEFAULT_ICE_SERVERS;
     this.sendSignal = sendSignal;
     this.onRemoteStream = onRemoteStream;
     this.onControlMessage = onControlMessage;
@@ -87,7 +84,12 @@ export class RemoteSession {
   }
 
   async initPeerConnection() {
-    this.pc = new RTCPeerConnection(ICE_CONFIG);
+    this.pc = new RTCPeerConnection({
+      iceServers: this.iceServers,
+      iceCandidatePoolSize: 4,
+      bundlePolicy: "max-bundle",
+      rtcpMuxPolicy: "require",
+    });
 
     this.pc.onicecandidate = (e) => {
       if (e.candidate && !this.closed) {

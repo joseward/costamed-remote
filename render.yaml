@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: costamed-remote-signaling
+    runtime: node
+    plan: free
+    rootDir: signaling-server
+    buildCommand: npm install
+    startCommand: node server.js
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production

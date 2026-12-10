@@ -69,6 +69,8 @@ let myId = "";
 let myFormattedId = "";
 let myPin = generatePin();
 let localDisplays = [];
+let dynamicIceServers = null;
+let reconnectAttempts = 0;
 
 /** @type {RemoteSession | null} */
 let hostSession = null;
@@ -170,6 +172,7 @@ function connectSignaling() {
   }
 
   ws.onopen = () => {
+    reconnectAttempts = 0;
     setServerStatus("online", "En línea");
     sendSignal({
       type: "register",
@@ -189,6 +192,9 @@ function connectSignaling() {
       case "registered":
         myId = msg.id;
         myFormattedId = msg.formattedId;
+        if (Array.isArray(msg.iceServers) && msg.iceServers.length) {
+          dynamicIceServers = msg.iceServers;
+        }
         elMyId.textContent = myFormattedId;
         break;
 
@@ -243,8 +249,13 @@ function connectSignaling() {
   };
 
   ws.onclose = () => {
-    setServerStatus("offline", "Desconectado — reintentando...");
+    reconnectAttempts += 1;
     elMyId.textContent = "--- --- ---";
+    if (reconnectAttempts <= 3 && serverUrl.includes("onrender.com")) {
+      setServerStatus("", "Despertando servidor...");
+    } else {
+      setServerStatus("offline", "Desconectado — reintentando...");
+    }
     reconnectTimer = setTimeout(connectSignaling, 3000);
   };
 
@@ -287,6 +298,7 @@ async function acceptIncomingConnection(req) {
   hostSession = new RemoteSession({
     role: "host",
     peerId: req.fromId,
+    iceServers: dynamicIceServers,
     sendSignal,
     onStateChange: (state) => {
       if (state === "failed" || state === "closed" || state === "disconnected") {
@@ -396,6 +408,7 @@ async function handleConnectResponse(msg) {
   viewerSession = new RemoteSession({
     role: "viewer",
     peerId: msg.fromId,
+    iceServers: dynamicIceServers,
     sendSignal,
     onRemoteStream: (stream) => {
       elRemoteVideo.srcObject = stream;

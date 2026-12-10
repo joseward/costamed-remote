@@ -6,6 +6,29 @@ const { WebSocketServer } = require("ws");
 const PORT = Number(process.env.PORT || 9000);
 const HOST = process.env.HOST || "0.0.0.0";
 
+function buildIceServers() {
+  const servers = [
+    { urls: "stun:stun.l.google.com:19302" },
+    { urls: "stun:stun1.l.google.com:19302" },
+    { urls: "stun:stun.cloudflare.com:3478" },
+  ];
+
+  // Optional TURN relay configured via Render Environment Variables (for strict corporate NATs)
+  if (process.env.TURN_URLS) {
+    const urls = process.env.TURN_URLS.split(",")
+      .map((u) => u.trim())
+      .filter(Boolean);
+    if (urls.length) {
+      const turnEntry = { urls };
+      if (process.env.TURN_USERNAME) turnEntry.username = process.env.TURN_USERNAME;
+      if (process.env.TURN_CREDENTIAL) turnEntry.credential = process.env.TURN_CREDENTIAL;
+      servers.push(turnEntry);
+    }
+  }
+
+  return servers;
+}
+
 /** @type {Map<string, { id: string, ws: import('ws').WebSocket, deviceName: string, isAlive: boolean }>} */
 const peers = new Map();
 
@@ -88,6 +111,7 @@ wss.on("connection", (ws, req) => {
       id: currentId,
       formattedId: formatId(currentId),
       deviceName,
+      iceServers: buildIceServers(),
     });
   };
 
