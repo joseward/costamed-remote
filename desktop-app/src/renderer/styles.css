@@ -148,6 +148,7 @@ body {
 }
 
 .topbar-icon-btn {
+  position: relative;
   width: 32px;
   height: 32px;
   display: inline-flex;
@@ -158,6 +159,16 @@ body {
   border-radius: 6px;
   color: var(--text);
   cursor: pointer;
+}
+
+.settings-update-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--primary);
 }
 
 .topbar-icon-btn svg {
@@ -272,6 +283,11 @@ body {
   letter-spacing: 0.05em;
   color: var(--text);
   user-select: text;
+}
+
+.id-expiry-note {
+  font-size: 11px;
+  color: var(--muted);
 }
 
 .inline-actions {
@@ -1152,6 +1168,12 @@ body {
 
 .btn-tool:hover {
   background: #4b5563;
+}
+
+.btn-tool.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #ffffff;
 }
 
 .viewer-stage {

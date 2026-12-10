@@ -11,6 +11,7 @@ const elDeviceSubtitle = document.getElementById("device-subtitle");
 const elServerDot = document.getElementById("server-status-dot");
 const elServerText = document.getElementById("server-status-text");
 const elMyId = document.getElementById("my-session-id");
+const elMyIdExpiry = document.getElementById("my-id-expiry");
 const elMyPin = document.getElementById("my-session-pin");
 const elChkAutoPin = document.getElementById("chk-auto-pin");
 
@@ -29,6 +30,7 @@ const elPinPeerId = document.getElementById("pin-peer-id");
 const elInputModalPin = document.getElementById("input-modal-pin");
 const elPinModalError = document.getElementById("pin-modal-error");
 const elBtnPinSubmit = document.getElementById("btn-pin-submit");
+const elBtnPinAskApproval = document.getElementById("btn-pin-ask-approval");
 
 const elHostBanner = document.getElementById("host-active-banner");
 const elHostPeerLabel = document.getElementById("host-peer-label");
@@ -45,6 +47,7 @@ const elViewerMaskText = document.getElementById("viewer-mask-text");
 const elRemoteVideo = document.getElementById("remote-video");
 const elViewerDisplayBar = document.getElementById("viewer-display-bar");
 const elViewerQuality = document.getElementById("viewer-quality");
+const elBtnViewerKbLock = document.getElementById("btn-viewer-kb-lock");
 const elBtnViewerMute = document.getElementById("btn-viewer-mute");
 const elMetricRtt = document.getElementById("metric-rtt");
 const elMetricFps = document.getElementById("metric-fps");
@@ -52,24 +55,19 @@ const elMetricRes = document.getElementById("metric-res");
 const elMetricCodec = document.getElementById("metric-codec");
 const elToast = document.getElementById("toast");
 
-// Update Center DOM Elements
-const elBtnOpenUpdates = document.getElementById("btn-open-updates");
+// Update Center DOM Elements (integrated in Settings -> General + top notice banner)
 const elUpdateBtnDot = document.getElementById("update-btn-dot");
-const elUpdateBtnLabel = document.getElementById("update-btn-label");
 const elUpdateBanner = document.getElementById("update-banner");
 const elUpdateBannerTitle = document.getElementById("update-banner-title");
 const elUpdateBannerSub = document.getElementById("update-banner-sub");
 const elBtnBannerAction = document.getElementById("btn-banner-action");
 const elBtnBannerDismiss = document.getElementById("btn-banner-dismiss");
 
-const elUpdateModal = document.getElementById("update-modal");
-const elUpdCurrentVer = document.getElementById("upd-current-version");
 const elUpdStatusText = document.getElementById("upd-status-text");
 const elUpdProgressWrap = document.getElementById("upd-progress-wrap");
 const elUpdProgressFill = document.getElementById("upd-progress-fill");
 const elUpdProgressText = document.getElementById("upd-progress-text");
 const elBtnUpdPrimary = document.getElementById("btn-upd-primary");
-const elChkUpdAuto = document.getElementById("chk-upd-auto");
 
 // Settings DOM Elements
 const elSecIntAlways = document.getElementById("sec-int-always");
@@ -131,6 +129,8 @@ let ws = null;
 let reconnectTimer = null;
 let myId = "";
 let myFormattedId = "";
+let weeklyIdState = null;
+let weeklyIdCheckTimer = null;
 let myPin = generatePin();
 let localDisplays = [];
 let activeHostSourceId = null;
@@ -157,6 +157,8 @@ let securitySettings = null;
 let profileSettings = null;
 let audioSettings = loadAudioSettings();
 let viewerSessionMuted = false;
+let viewerKeyboardCapture = true;
+let hostAutoMinimized = false;
 let hostIdleTimer = null;
 let lastRemoteActivityAt = 0;
 
@@ -268,13 +270,15 @@ function connectSignaling() {
     return;
   }
 
-  ws.onopen = () => {
+  ws.onopen = async () => {
     reconnectAttempts = 0;
     setServerStatus("online", "En línea");
+    weeklyIdState = await api.weeklyIdGet();
     sendSignal({
       type: "register",
       deviceName: profileSettings?.displayName || `${sysInfo.hostname} (${sysInfo.username})`,
       avatar: profileSettings?.avatarDataUrl || "",
+      preferredId: weeklyIdState?.id || "",
     });
   };
 
@@ -295,6 +299,8 @@ function connectSignaling() {
         }
         elMyId.textContent = myFormattedId;
         api.setSessionId(myFormattedId);
+        weeklyIdState = await api.weeklyIdSave(myId, Boolean(msg.rotated));
+        renderWeeklyIdExpiry();
         break;
 
       case "connect-error":
@@ -409,6 +415,7 @@ async function handleIncomingRequest(msg) {
       targetId: msg.fromId,
       accepted: false,
       status: "pin-required",
+      canAskApproval: Boolean(decision.canAskApproval),
       reason: "PIN_REQUIRED",
     });
     return;
@@ -441,13 +448,22 @@ async function acceptIncomingConnection(req) {
 
   await detectLocalDisplaysAndSelectPrimary();
 
+  hostAutoMinimized = false;
   hostSession = new RemoteSession({
     role: "host",
     peerId: req.fromId,
     iceServers: dynamicIceServers,
     sendSignal,
     onStateChange: (state) => {
-      if (state === "failed" || state === "closed" || state === "disconnected") {
+      if (state === "connected" && !hostAutoMinimized) {
+        hostAutoMinimized = true;
+        // Minimize Host window automatically once P2P is connected so remote desktop is unobstructed
+        setTimeout(() => {
+          if (hostSession && !viewerSession) {
+            api.minimizeWindow();
+          }
+        }, 250);
+      } else if (state === "failed" || state === "closed" || state === "disconnected") {
         closeHostSession(false);
       }
     },
@@ -576,7 +592,7 @@ function closeHostSession(notifyPeer = true, customReason = "El anfitrión final
 }
 
 // ---------- Viewer Flow ----------
-function openPinModal(peerId, peerName, peerAvatar = "") {
+function openPinModal(peerId, peerName, peerAvatar = "", canAskApproval = true) {
   const display = peerName || "Equipo remoto";
   renderAvatarInto(elPinPeerAvatar, peerAvatar, display);
   elPinPeerName.textContent = display;
@@ -584,6 +600,7 @@ function openPinModal(peerId, peerName, peerAvatar = "") {
   elInputModalPin.value = "";
   elPinModalError.classList.add("hidden");
   elBtnPinSubmit.disabled = false;
+  elBtnPinAskApproval.classList.toggle("hidden", !canAskApproval);
   elPinModal.classList.remove("hidden");
   setTimeout(() => elInputModalPin.focus(), 30);
 }
@@ -602,7 +619,7 @@ async function handleConnectResponse(msg) {
   if (msg.status === "pin-required" || msg.reason === "PIN_REQUIRED") {
     elBtnConnect.disabled = false;
     setFeedback("", "info");
-    openPinModal(msg.fromId, msg.fromName, msg.fromAvatar || "");
+    openPinModal(msg.fromId, msg.fromName, msg.fromAvatar || "", msg.canAskApproval !== false);
     return;
   }
 
@@ -671,15 +688,26 @@ async function handleConnectResponse(msg) {
   await viewerSession.prepareViewer();
 }
 
+function updateViewerKbLockButton() {
+  if (!elBtnViewerKbLock) return;
+  elBtnViewerKbLock.classList.toggle("active", viewerKeyboardCapture);
+  elBtnViewerKbLock.title = viewerKeyboardCapture
+    ? "Atajos de Windows capturados (Win+R, Alt+Tab van solo al equipo remoto). Clic para pausar."
+    : "Captura de atajos pausada. Clic para activar (Win+R, Alt+Tab).";
+}
+
 function openViewerOverlay(peerId, peerName) {
   viewerSessionMuted = audioSettings.playbackMode === "off";
+  viewerKeyboardCapture = true;
   updateViewerMuteButton();
+  updateViewerKbLockButton();
   elViewerPeerTitle.textContent = `${peerName} · ${formatId(peerId)}`;
   elViewerMaskText.textContent = "Estableciendo enlace P2P de baja latencia...";
   elViewerMask.classList.remove("hidden");
   elViewerDisplayBar.classList.add("hidden");
   elViewerDisplayBar.innerHTML = "";
   elViewerOverlay.classList.remove("hidden");
+  api.setViewerKeyboardHook(true);
 }
 
 function setActiveRemoteDisplayButton(sourceId) {
@@ -740,6 +768,7 @@ function releaseHeldModifiers() {
 }
 
 function closeViewerSession(notifyPeer = true) {
+  api.setViewerKeyboardHook(false);
   releaseHeldModifiers();
   if (mouseMoveRaf) {
     cancelAnimationFrame(mouseMoveRaf);
@@ -784,6 +813,7 @@ elRemoteVideo.addEventListener("mousedown", (e) => {
   if (!viewerSession) return;
   e.preventDefault();
   elRemoteVideo.focus();
+  if (viewerKeyboardCapture) api.setViewerKeyboardHook(true);
   const coords = getNormalizedVideoCoords(elRemoteVideo, e.clientX, e.clientY);
   if (!coords) return;
   viewerSession.sendReliable({ t: "md", b: e.button, x: coords.x, y: coords.y });
@@ -979,6 +1009,18 @@ document.getElementById("btn-viewer-disconnect").addEventListener("click", () =>
   closeViewerSession(true);
 });
 
+elBtnViewerKbLock.addEventListener("click", () => {
+  viewerKeyboardCapture = !viewerKeyboardCapture;
+  updateViewerKbLockButton();
+  api.setViewerKeyboardHook(Boolean(viewerSession && viewerKeyboardCapture));
+  elRemoteVideo.focus();
+  showToast(
+    viewerKeyboardCapture
+      ? "Atajos de Windows (Win+R, Alt+Tab) dirigidos al equipo remoto"
+      : "Captura de atajos del sistema pausada"
+  );
+});
+
 elBtnViewerMute.addEventListener("click", () => {
   viewerSessionMuted = !viewerSessionMuted;
   applyViewerAudioOutput();
@@ -1002,7 +1044,35 @@ document.querySelectorAll("[data-combo]").forEach((btn) => {
   });
 });
 
-// ---------- Update Center (Minimal GitHub Releases) ----------
+function renderWeeklyIdExpiry() {
+  if (!elMyIdExpiry) return;
+  if (!weeklyIdState || !weeklyIdState.expiresAt) {
+    elMyIdExpiry.textContent = "Renovación semanal";
+    return;
+  }
+  try {
+    const expDate = new Date(weeklyIdState.expiresAt);
+    const label = expDate.toLocaleDateString("es-MX", { day: "2-digit", month: "short" });
+    elMyIdExpiry.textContent = `Cambia el ${label}`;
+  } catch {
+    elMyIdExpiry.textContent = "Renovación semanal";
+  }
+}
+
+function startWeeklyIdRotationMonitor() {
+  if (weeklyIdCheckTimer) clearInterval(weeklyIdCheckTimer);
+  // Check every hour so 24/7 workstations rotate their ID automatically once a week when idle
+  weeklyIdCheckTimer = setInterval(async () => {
+    if (isRemoteSessionActive()) return;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    const st = await api.weeklyIdGet();
+    if (st?.expired) {
+      sendSignal({ type: "regenerate-id" });
+    }
+  }, 60 * 60 * 1000);
+}
+
+// ---------- Update Center (Integrated in Settings -> General) ----------
 function isRemoteSessionActive() {
   return Boolean(hostSession || viewerSession);
 }
@@ -1058,29 +1128,28 @@ function renderUpdateState(state) {
   if (!state) return;
   updateState = state;
 
-  elUpdCurrentVer.textContent = `v${state.currentVersion || "1.0.0"}`;
-  elChkUpdAuto.checked = state.mode === "auto";
+  if (elGenAppVersion) {
+    elGenAppVersion.textContent = `Costamed Remote v${state.currentVersion || "1.0.4"}`;
+  }
   if (elGenAutoUpdate) elGenAutoUpdate.checked = state.mode === "auto";
 
   elUpdProgressWrap.classList.add("hidden");
   elBtnUpdPrimary.disabled = false;
-  elBtnOpenUpdates.classList.remove("has-update");
+  elBtnUpdPrimary.className = "btn btn-secondary btn-sm";
   elUpdateBtnDot.classList.add("hidden");
 
   switch (state.status) {
     case "checking":
-      elUpdateBtnLabel.textContent = "Revisando...";
       elUpdStatusText.textContent = "Buscando actualizaciones...";
       elBtnUpdPrimary.textContent = "Revisando...";
       elBtnUpdPrimary.disabled = true;
       break;
 
     case "available":
-      elBtnOpenUpdates.classList.add("has-update");
       elUpdateBtnDot.classList.remove("hidden");
-      elUpdateBtnLabel.textContent = `Actualizar a v${state.latestVersion}`;
       elUpdStatusText.textContent = `Nueva versión disponible: v${state.latestVersion}. La app se cerrará durante la instalación y volverá a abrir sola.`;
       elBtnUpdPrimary.textContent = `Instalar v${state.latestVersion}`;
+      elBtnUpdPrimary.className = "btn btn-primary btn-sm";
 
       if (bannerDismissedForVersion !== state.latestVersion) {
         elUpdateBannerTitle.textContent = `Nueva versión disponible (v${state.latestVersion})`;
@@ -1092,9 +1161,7 @@ function renderUpdateState(state) {
       break;
 
     case "downloading":
-      elBtnOpenUpdates.classList.add("has-update");
       elUpdateBtnDot.classList.remove("hidden");
-      elUpdateBtnLabel.textContent = `Descargando ${state.progress}%`;
       elUpdStatusText.textContent = `Descargando v${state.latestVersion}...`;
       elUpdProgressWrap.classList.remove("hidden");
       elUpdProgressFill.style.width = `${state.progress}%`;
@@ -1104,14 +1171,13 @@ function renderUpdateState(state) {
       break;
 
     case "downloaded":
-      elBtnOpenUpdates.classList.add("has-update");
       elUpdateBtnDot.classList.remove("hidden");
-      elUpdateBtnLabel.textContent = `Instalar v${state.latestVersion}`;
       elUpdStatusText.textContent = `Versión v${state.latestVersion} lista. Al instalar, la app se cerrará y volverá a abrir actualizada.`;
       elUpdProgressWrap.classList.remove("hidden");
       elUpdProgressFill.style.width = "100%";
       elUpdProgressText.textContent = "100%";
       elBtnUpdPrimary.textContent = `Instalar v${state.latestVersion}`;
+      elBtnUpdPrimary.className = "btn btn-primary btn-sm";
 
       // If the user explicitly clicked Install, proceed immediately
       if (installOnDownloadComplete) {
@@ -1139,7 +1205,6 @@ function renderUpdateState(state) {
       break;
 
     case "not-available":
-      elUpdateBtnLabel.textContent = "Actualizaciones";
       elUpdStatusText.textContent = "Tienes la versión más reciente.";
       elBtnUpdPrimary.textContent = "Revisar actualizaciones";
       elUpdateBanner.classList.add("hidden");
@@ -1147,14 +1212,12 @@ function renderUpdateState(state) {
 
     case "error":
       installOnDownloadComplete = false;
-      elUpdateBtnLabel.textContent = "Actualizaciones";
       elUpdStatusText.textContent = state.error || "No se pudo comprobar actualizaciones.";
       elBtnUpdPrimary.textContent = "Reintentar";
       break;
 
     default:
-      elUpdateBtnLabel.textContent = "Actualizaciones";
-      elUpdStatusText.textContent = "Revisa si hay una nueva versión disponible.";
+      elUpdStatusText.textContent = "Compatible con Windows 10 y Windows 11.";
       elBtnUpdPrimary.textContent = "Revisar actualizaciones";
       break;
   }
@@ -1183,29 +1246,7 @@ async function handlePrimaryUpdateAction() {
   await api.updaterCheck();
 }
 
-elBtnOpenUpdates.addEventListener("click", async () => {
-  elUpdateModal.classList.remove("hidden");
-  const st = await api.updaterGetState();
-  renderUpdateState(st);
-});
-
-document.getElementById("btn-close-update-modal").addEventListener("click", () => {
-  elUpdateModal.classList.add("hidden");
-});
-
-elUpdateModal.addEventListener("click", (e) => {
-  if (e.target === elUpdateModal) elUpdateModal.classList.add("hidden");
-});
-
 elBtnUpdPrimary.addEventListener("click", handlePrimaryUpdateAction);
-
-elChkUpdAuto.addEventListener("change", async () => {
-  const mode = elChkUpdAuto.checked ? "auto" : "notify";
-  if (mode === "notify") cancelAutoInstallCountdown();
-  else bannerDismissedForVersion = null;
-  const st = await api.updaterSetMode(mode);
-  renderUpdateState(st);
-});
 
 elBtnBannerAction.addEventListener("click", async () => {
   await handlePrimaryUpdateAction();
@@ -1512,11 +1553,6 @@ elGenAutoUpdate.addEventListener("change", async () => {
   renderUpdateState(st);
 });
 
-document.getElementById("btn-gen-check-updates").addEventListener("click", async () => {
-  elUpdateModal.classList.remove("hidden");
-  await api.updaterCheck();
-});
-
 // Privacy Tab Event Wiring
 [elPrivNameRandom, elPrivNameSystem, elPrivNameCustom].forEach((radio) => {
   radio.addEventListener("change", async () => {
@@ -1599,13 +1635,13 @@ elBtnPrivClearAvatar.addEventListener("click", async () => {
 
 // Audio Tab Helpers & Event Wiring
 function updateViewerMuteButton() {
-  const muted = viewerSessionMuted || audioSettings.playbackMode === "off" || audioSettings.volume === 0;
+  const muted = viewerSessionMuted || audioSettings.volume === 0;
   elBtnViewerMute.textContent = muted ? "🔇" : "🔊";
   elBtnViewerMute.title = muted ? "Activar sonido remoto" : "Silenciar sonido remoto";
 }
 
 async function applyViewerAudioOutput() {
-  const shouldMute = viewerSessionMuted || audioSettings.playbackMode === "off" || audioSettings.volume === 0;
+  const shouldMute = viewerSessionMuted || audioSettings.volume === 0;
   elRemoteVideo.muted = shouldMute;
   elRemoteVideo.volume = Math.max(0, Math.min(1, (audioSettings.volume || 0) / 100));
   updateViewerMuteButton();
@@ -1756,10 +1792,20 @@ async function init() {
   serverUrl = sysInfo.defaultServerUrl || "wss://costamed-remote-signaling.onrender.com";
 
   api.onUpdateStatus((state) => renderUpdateState(state));
+  api.onHookKey((evt) => {
+    if (!viewerSession || !viewerKeyboardCapture || elViewerOverlay.classList.contains("hidden")) return;
+    if (evt.t === "kd" && isModifierVk(evt.vk)) {
+      pressedModifierVks.add(evt.vk);
+    } else if (evt.t === "ku" && isModifierVk(evt.vk)) {
+      pressedModifierVks.delete(evt.vk);
+    }
+    viewerSession.sendReliable(evt);
+  });
   const initialUpdate = await api.updaterGetState();
   renderUpdateState(initialUpdate);
 
   await detectLocalDisplaysAndSelectPrimary();
+  startWeeklyIdRotationMonitor();
   connectSignaling();
 }
 

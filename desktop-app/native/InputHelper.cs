@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Threading;
 
 namespace CostamedInputHelper
 {
@@ -31,6 +32,69 @@ namespace CostamedInputHelper
         private const int SM_CYVIRTUALSCREEN = 79;
 
         private const uint MAPVK_VK_TO_VSC = 0;
+
+        // Low-level keyboard hook constants
+        private const int WH_KEYBOARD_LL = 13;
+        private const int WM_KEYDOWN = 0x0100;
+        private const int WM_KEYUP = 0x0101;
+        private const int WM_SYSKEYDOWN = 0x0104;
+        private const int WM_SYSKEYUP = 0x0105;
+        private const uint LLKHF_EXTENDED = 0x01;
+        private const uint LLKHF_INJECTED = 0x10;
+
+        private const int VK_TAB = 0x09;
+        private const int VK_ESCAPE = 0x1B;
+        private const int VK_SPACE = 0x20;
+        private const int VK_SNAPSHOT = 0x2C;
+        private const int VK_LWIN = 0x5B;
+        private const int VK_RWIN = 0x5C;
+        private const int VK_F4 = 0x73;
+        private const int VK_LSHIFT = 0xA0;
+        private const int VK_RSHIFT = 0xA1;
+        private const int VK_LCONTROL = 0xA2;
+        private const int VK_RCONTROL = 0xA3;
+        private const int VK_LMENU = 0xA4;
+        private const int VK_RMENU = 0xA5;
+
+        private static readonly object StdoutLock = new object();
+
+        // Hook state
+        private static volatile bool _hookActive = false;
+        private static bool _lWinDown = false;
+        private static bool _rWinDown = false;
+        private static bool _lAltDown = false;
+        private static bool _rAltDown = false;
+        private static bool _lCtrlDown = false;
+        private static bool _rCtrlDown = false;
+        private static bool _lShiftDown = false;
+        private static bool _rShiftDown = false;
+        private static IntPtr _hookHandle = IntPtr.Zero;
+        private static LowLevelKeyboardProc _hookProcDelegate;
+        private static uint _hookThreadId = 0;
+
+        private delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct KBDLLHOOKSTRUCT
+        {
+            public uint vkCode;
+            public uint scanCode;
+            public uint flags;
+            public uint time;
+            public IntPtr dwExtraInfo;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MSG
+        {
+            public IntPtr hwnd;
+            public uint message;
+            public IntPtr wParam;
+            public IntPtr lParam;
+            public uint time;
+            public int ptX;
+            public int ptY;
+        }
 
         [StructLayout(LayoutKind.Sequential)]
         private struct INPUT
@@ -79,17 +143,50 @@ namespace CostamedInputHelper
         [DllImport("user32.dll", SetLastError = true)]
         private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
 
-        [DllImport("user32.dll")]
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool SetCursorPos(int X, int Y);
+
+        [DllImport("user32.dll", SetLastError = true)]
         private static extern int GetSystemMetrics(int nIndex);
 
-        [DllImport("user32.dll")]
+        [DllImport("user32.dll", SetLastError = true)]
         private static extern uint MapVirtualKey(uint uCode, uint uMapType);
 
-        [DllImport("user32.dll")]
+        [DllImport("user32.dll", SetLastError = true)]
         private static extern bool SetProcessDPIAware();
 
-        [DllImport("user32.dll")]
+        [DllImport("user32.dll", SetLastError = true)]
         private static extern bool SetProcessDpiAwarenessContext(IntPtr dpiContext);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern IntPtr SetWindowsHookEx(int idHook, LowLevelKeyboardProc lpfn, IntPtr hMod, uint dwThreadId);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool UnhookWindowsHookEx(IntPtr hhk);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        private static extern int GetMessage(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax);
+
+        [DllImport("user32.dll")]
+        private static extern bool PostThreadMessage(uint idThread, uint Msg, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("kernel32.dll")]
+        private static extern uint GetCurrentThreadId();
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+        private static extern IntPtr GetModuleHandle(string lpModuleName);
+
+        private static void WriteOut(string text)
+        {
+            lock (StdoutLock)
+            {
+                Console.WriteLine(text);
+                Console.Out.Flush();
+            }
+        }
 
         private static void EnableDpiAwareness()
         {
@@ -105,6 +202,114 @@ namespace CostamedInputHelper
             {
                 try { SetProcessDPIAware(); } catch { }
             }
+        }
+
+        private static void ResetHookModifiers()
+        {
+            _lWinDown = false;
+            _rWinDown = false;
+            _lAltDown = false;
+            _rAltDown = false;
+            _lCtrlDown = false;
+            _rCtrlDown = false;
+            _lShiftDown = false;
+            _rShiftDown = false;
+        }
+
+        private static IntPtr KeyboardHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
+        {
+            if (nCode >= 0 && _hookActive)
+            {
+                var kb = (KBDLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(KBDLLHOOKSTRUCT));
+
+                // Never intercept our own SendInput injections
+                if ((kb.flags & LLKHF_INJECTED) == 0)
+                {
+                    int msg = wParam.ToInt32();
+                    bool isDown = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
+                    bool isUp = msg == WM_KEYUP || msg == WM_SYSKEYUP;
+
+                    if (isDown || isUp)
+                    {
+                        int vk = (int)kb.vkCode;
+                        int ext = (kb.flags & LLKHF_EXTENDED) != 0 ? 1 : 0;
+
+                        // Update modifier state BEFORE deciding interception
+                        bool wasWinDown = _lWinDown || _rWinDown;
+
+                        if (vk == VK_LWIN) _lWinDown = isDown;
+                        else if (vk == VK_RWIN) _rWinDown = isDown;
+                        else if (vk == VK_LMENU) _lAltDown = isDown;
+                        else if (vk == VK_RMENU) _rAltDown = isDown;
+                        else if (vk == VK_LCONTROL) _lCtrlDown = isDown;
+                        else if (vk == VK_RCONTROL) _rCtrlDown = isDown;
+                        else if (vk == VK_LSHIFT) _lShiftDown = isDown;
+                        else if (vk == VK_RSHIFT) _rShiftDown = isDown;
+
+                        bool winDown = _lWinDown || _rWinDown || wasWinDown;
+                        bool altDown = _lAltDown || _rAltDown;
+                        bool ctrlDown = _lCtrlDown || _rCtrlDown;
+                        bool shiftDown = _lShiftDown || _rShiftDown;
+
+                        bool shouldIntercept = false;
+
+                        // 1. Windows keys and ANY key pressed while Win key is held (Win+R, Win+E, Win+D, Win+X, Win+I, etc.)
+                        if (vk == VK_LWIN || vk == VK_RWIN || winDown)
+                        {
+                            shouldIntercept = true;
+                        }
+                        // 2. System Alt shortcuts (Alt+Tab, Alt+F4, Alt+Esc, Alt+Space)
+                        else if (altDown && (vk == VK_TAB || vk == VK_F4 || vk == VK_ESCAPE || vk == VK_SPACE))
+                        {
+                            shouldIntercept = true;
+                        }
+                        // 3. Ctrl+Shift+Esc (Task Manager)
+                        else if (ctrlDown && shiftDown && vk == VK_ESCAPE)
+                        {
+                            shouldIntercept = true;
+                        }
+                        // 4. PrintScreen
+                        else if (vk == VK_SNAPSHOT)
+                        {
+                            shouldIntercept = true;
+                        }
+
+                        if (shouldIntercept)
+                        {
+                            WriteOut(string.Format(CultureInfo.InvariantCulture, "HK {0} {1} {2}", isDown ? "D" : "U", vk, ext));
+                            // Absorb locally so Windows on the local PC does NOT execute the shortcut
+                            return new IntPtr(1);
+                        }
+                    }
+                }
+            }
+
+            return CallNextHookEx(_hookHandle, nCode, wParam, lParam);
+        }
+
+        private static void StartKeyboardHookThread()
+        {
+            var thread = new Thread(() =>
+            {
+                _hookThreadId = GetCurrentThreadId();
+                _hookProcDelegate = KeyboardHookCallback;
+                IntPtr hMod = GetModuleHandle(null);
+                _hookHandle = SetWindowsHookEx(WH_KEYBOARD_LL, _hookProcDelegate, hMod, 0);
+
+                MSG msg;
+                while (GetMessage(out msg, IntPtr.Zero, 0, 0) > 0)
+                {
+                    // Win32 message loop required for WH_KEYBOARD_LL
+                }
+
+                if (_hookHandle != IntPtr.Zero)
+                {
+                    UnhookWindowsHookEx(_hookHandle);
+                    _hookHandle = IntPtr.Zero;
+                }
+            });
+            thread.IsBackground = true;
+            thread.Start();
         }
 
         private static void MoveMouseAbsolute(int px, int py)
@@ -139,6 +344,8 @@ namespace CostamedInputHelper
                 }
             };
             SendInput(1, new[] { input }, Marshal.SizeOf(typeof(INPUT)));
+            // Keep physical cursor synced for apps that query GetCursorPos directly
+            SetCursorPos(px, py);
         }
 
         private static void MouseButton(int button, bool down)
@@ -281,8 +488,8 @@ namespace CostamedInputHelper
         private static void Main()
         {
             EnableDpiAwareness();
-            Console.WriteLine("READY");
-            Console.Out.Flush();
+            StartKeyboardHookThread();
+            WriteOut("READY");
 
             string line;
             while ((line = Console.ReadLine()) != null)
@@ -293,6 +500,16 @@ namespace CostamedInputHelper
                 {
                     switch (parts[0])
                     {
+                        case "HOOK_ON":
+                            ResetHookModifiers();
+                            _hookActive = true;
+                            break;
+
+                        case "HOOK_OFF":
+                            _hookActive = false;
+                            ResetHookModifiers();
+                            break;
+
                         case "M":
                             if (parts.Length >= 3)
                             {
@@ -348,6 +565,9 @@ namespace CostamedInputHelper
                             break;
 
                         case "EXIT":
+                            _hookActive = false;
+                            if (_hookThreadId != 0)
+                                PostThreadMessage(_hookThreadId, 0x0012 /* WM_QUIT */, IntPtr.Zero, IntPtr.Zero);
                             return;
                     }
                 }
@@ -356,6 +576,10 @@ namespace CostamedInputHelper
                     // Ignore malformed single command so helper stays responsive
                 }
             }
+
+            _hookActive = false;
+            if (_hookThreadId != 0)
+                PostThreadMessage(_hookThreadId, 0x0012 /* WM_QUIT */, IntPtr.Zero, IntPtr.Zero);
         }
     }
 }

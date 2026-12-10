@@ -9,6 +9,13 @@ contextBridge.exposeInMainWorld("costamedAPI", {
   copyText: (text) => ipcRenderer.invoke("copy-text", text),
   toggleFullscreen: () => ipcRenderer.invoke("toggle-fullscreen"),
   showWindow: () => ipcRenderer.invoke("show-window"),
+  minimizeWindow: () => ipcRenderer.invoke("minimize-window"),
+  setViewerKeyboardHook: (enabled) => ipcRenderer.invoke("set-viewer-keyboard-hook", enabled),
+  onHookKey: (callback) => {
+    const listener = (_event, evt) => callback(evt);
+    ipcRenderer.on("hook-key", listener);
+    return () => ipcRenderer.removeListener("hook-key", listener);
+  },
   setSessionId: (formattedId) => ipcRenderer.invoke("set-session-id", formattedId),
   setAutoStart: (enabled) => ipcRenderer.invoke("set-auto-start", enabled),
   injectInput: (event) => ipcRenderer.send("inject-input", event),
@@ -21,10 +28,12 @@ contextBridge.exposeInMainWorld("costamedAPI", {
   securityEvaluateIncoming: (req) => ipcRenderer.invoke("security-evaluate-incoming", req),
   securityLockWindows: () => ipcRenderer.invoke("security-lock-windows"),
 
-  // Ajustes de Privacidad / Perfil
+  // Ajustes de Privacidad / Perfil e ID Semanal
   profileGet: () => ipcRenderer.invoke("profile-get"),
   profileUpdate: (patch) => ipcRenderer.invoke("profile-update", patch),
   profilePickAvatar: () => ipcRenderer.invoke("profile-pick-avatar"),
+  weeklyIdGet: () => ipcRenderer.invoke("weekly-id-get"),
+  weeklyIdSave: (id, forceReset = false) => ipcRenderer.invoke("weekly-id-save", { id, forceReset }),
 
   // Centro de Actualizaciones (GitHub Releases)
   updaterGetState: () => ipcRenderer.invoke("updater-get-state"),

@@ -7,6 +7,8 @@ class InputController {
   constructor() {
     this.proc = null;
     this.ready = false;
+    this.stdoutBuffer = "";
+    this.onHookKey = null;
     this.helperPath = app.isPackaged
       ? path.join(process.resourcesPath, "native", "InputHelper.exe")
       : path.join(__dirname, "..", "..", "native", "InputHelper.exe");
@@ -25,8 +27,28 @@ class InputController {
     });
 
     this.proc.stdout.on("data", (chunk) => {
-      if (chunk.toString("utf8").includes("READY")) {
-        this.ready = true;
+      this.stdoutBuffer += chunk.toString("utf8");
+      const lines = this.stdoutBuffer.split(/\r?\n/);
+      this.stdoutBuffer = lines.pop() || "";
+
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line) continue;
+        if (line === "READY") {
+          this.ready = true;
+          continue;
+        }
+        if (line.startsWith("HK ")) {
+          const parts = line.split(" ");
+          if (parts.length >= 4 && this.onHookKey) {
+            const isDown = parts[1] === "D";
+            const vk = Number(parts[2]) || 0;
+            const ext = parts[3] === "1" ? 1 : 0;
+            if (vk > 0) {
+              this.onHookKey({ t: isDown ? "kd" : "ku", vk, ext });
+            }
+          }
+        }
       }
     });
 
@@ -40,6 +62,10 @@ class InputController {
     });
 
     return true;
+  }
+
+  setKeyboardHook(enabled) {
+    this.sendRaw(enabled ? "HOOK_ON" : "HOOK_OFF");
   }
 
   sendRaw(cmd) {

@@ -31,6 +31,17 @@ function buildIceServers() {
 
 /** @type {Map<string, { id: string, ws: import('ws').WebSocket, deviceName: string, avatar: string, isAlive: boolean }>} */
 const peers = new Map();
+// Track recently issued IDs to avoid reusing an ID right after a weekly rotation or disconnect
+const recentlyUsedIds = new Set();
+const MAX_RECENT_IDS = 50000;
+
+function rememberId(id) {
+  recentlyUsedIds.add(id);
+  if (recentlyUsedIds.size > MAX_RECENT_IDS) {
+    const oldest = recentlyUsedIds.values().next().value;
+    if (oldest) recentlyUsedIds.delete(oldest);
+  }
+}
 
 function sanitizeAvatar(raw) {
   if (typeof raw !== "string") return "";
@@ -47,12 +58,22 @@ function normalizeId(input) {
   return String(input || "").replace(/\D/g, "");
 }
 
-function generateUniqueId() {
-  for (let i = 0; i < 1000; i++) {
-    // 9-digit ID between 100000000 and 999999999
+function generateUniqueId(avoidId = null) {
+  for (let i = 0; i < 2000; i++) {
+    // 9-digit ID between 100000000 and 999999999 (900 million space)
     const num = crypto.randomInt(100000000, 1000000000);
     const id = String(num);
-    if (!peers.has(id)) {
+    if (id !== avoidId && !peers.has(id) && !recentlyUsedIds.has(id)) {
+      rememberId(id);
+      return id;
+    }
+  }
+  // Fallback ignoring history if recent set were ever saturated, still guaranteeing active uniqueness
+  for (let i = 0; i < 2000; i++) {
+    const num = crypto.randomInt(100000000, 1000000000);
+    const id = String(num);
+    if (id !== avoidId && !peers.has(id)) {
+      rememberId(id);
       return id;
     }
   }
@@ -104,23 +125,38 @@ wss.on("connection", (ws, req) => {
   let avatar = "";
   const remoteAddr = req.socket.remoteAddress || "desconocido";
 
-  const registerNewId = (name, nextAvatar) => {
+  const registerPeer = (name, nextAvatar, preferredId = "", forceNew = false) => {
     if (name && typeof name === "string") {
       deviceName = name.trim().slice(0, 64) || deviceName;
     }
     if (typeof nextAvatar === "string") {
       avatar = sanitizeAvatar(nextAvatar);
     }
+    const previousId = currentId;
     if (currentId && peers.has(currentId)) {
       peers.delete(currentId);
     }
-    currentId = generateUniqueId();
+
+    const cleanPreferred = normalizeId(preferredId);
+    let assignedId = null;
+    let rotated = false;
+
+    if (!forceNew && cleanPreferred.length === 9 && !peers.has(cleanPreferred)) {
+      assignedId = cleanPreferred;
+      rememberId(assignedId);
+    } else {
+      assignedId = generateUniqueId(previousId || cleanPreferred || null);
+      rotated = true;
+    }
+
+    currentId = assignedId;
     peers.set(currentId, { id: currentId, ws, deviceName, avatar, isAlive: true });
-    console.log(`[+] Registrado ID ${formatId(currentId)} (${deviceName}) desde ${remoteAddr}`);
+    console.log(`[+] Registrado ID ${formatId(currentId)} (${deviceName})${rotated ? " [nuevo]" : " [semanal]"} desde ${remoteAddr}`);
     sendJson(ws, {
       type: "registered",
       id: currentId,
       formattedId: formatId(currentId),
+      rotated,
       deviceName,
       iceServers: buildIceServers(),
     });
@@ -142,7 +178,7 @@ wss.on("connection", (ws, req) => {
 
     switch (msg.type) {
       case "register": {
-        registerNewId(msg.deviceName, msg.avatar);
+        registerPeer(msg.deviceName, msg.avatar, msg.preferredId, false);
         break;
       }
 
@@ -162,7 +198,7 @@ wss.on("connection", (ws, req) => {
       }
 
       case "regenerate-id": {
-        registerNewId(msg.deviceName || deviceName, typeof msg.avatar === "string" ? msg.avatar : avatar);
+        registerPeer(msg.deviceName || deviceName, typeof msg.avatar === "string" ? msg.avatar : avatar, "", true);
         break;
       }
 
@@ -213,6 +249,7 @@ wss.on("connection", (ws, req) => {
           fromAvatar: avatar,
           accepted: Boolean(msg.accepted),
           status: typeof msg.status === "string" ? msg.status : "",
+          canAskApproval: msg.canAskApproval !== false,
           reason: msg.reason || "",
         });
         break;

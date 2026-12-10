@@ -4,6 +4,8 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 
+const ONE_WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+
 function generateRandomAlias() {
   const num = crypto.randomInt(1000, 10000);
   return `Usuario-${num}`;
@@ -39,6 +41,9 @@ class ProfileManager {
             typeof parsed.customAvatarDataUrl === "string" && parsed.customAvatarDataUrl.startsWith("data:image/")
               ? parsed.customAvatarDataUrl
               : "",
+          weeklyId: /^\d{9}$/.test(String(parsed.weeklyId || "")) ? String(parsed.weeklyId) : "",
+          weeklyIdCreatedAt: parsed.weeklyIdCreatedAt || null,
+          weeklyIdExpiresAt: parsed.weeklyIdExpiresAt || null,
         };
       }
     } catch (err) {
@@ -52,6 +57,9 @@ class ProfileManager {
       customName: "",
       avatarMode: "none",
       customAvatarDataUrl: "",
+      weeklyId: "",
+      weeklyIdCreatedAt: null,
+      weeklyIdExpiresAt: null,
     };
     this.profile = initial;
     this.save();
@@ -81,6 +89,35 @@ class ProfileManager {
       return this.profile.customAvatarDataUrl;
     }
     return "";
+  }
+
+  getWeeklyIdState() {
+    const now = Date.now();
+    const expMs = this.profile.weeklyIdExpiresAt ? Date.parse(this.profile.weeklyIdExpiresAt) : 0;
+    const isValid = Boolean(this.profile.weeklyId && expMs && now < expMs);
+    return {
+      id: isValid ? this.profile.weeklyId : "",
+      createdAt: isValid ? this.profile.weeklyIdCreatedAt : null,
+      expiresAt: isValid ? this.profile.weeklyIdExpiresAt : null,
+      expired: !isValid,
+    };
+  }
+
+  saveWeeklyId(id, forceResetExpiry = false) {
+    const clean = String(id || "").replace(/\D/g, "");
+    if (clean.length !== 9) return this.getWeeklyIdState();
+
+    const now = Date.now();
+    const currentExp = this.profile.weeklyIdExpiresAt ? Date.parse(this.profile.weeklyIdExpiresAt) : 0;
+    const keepExistingWindow = !forceResetExpiry && this.profile.weeklyId === clean && currentExp > now;
+
+    this.profile.weeklyId = clean;
+    if (!keepExistingWindow) {
+      this.profile.weeklyIdCreatedAt = new Date(now).toISOString();
+      this.profile.weeklyIdExpiresAt = new Date(now + ONE_WEEK_MS).toISOString();
+    }
+    this.save();
+    return this.getWeeklyIdState();
   }
 
   getPublicProfile() {

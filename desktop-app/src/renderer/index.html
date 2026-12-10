@@ -31,11 +31,8 @@
             <span id="server-status-text">Conectando...</span>
           </div>
           <span class="topbar-sep"></span>
-          <button id="btn-open-updates" class="topbar-btn" title="Actualizaciones">
-            <span class="update-dot hidden" id="update-btn-dot"></span>
-            <span id="update-btn-label">Actualizaciones</span>
-          </button>
           <button id="btn-open-settings" class="topbar-icon-btn" title="Ajustes" aria-label="Ajustes">
+            <span class="settings-update-dot hidden" id="update-btn-dot"></span>
             <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
               <path d="M3 5h14M3 10h14M3 15h14" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
             </svg>
@@ -71,7 +68,10 @@
           <div class="panel-title">Este equipo</div>
 
           <div class="id-block">
-            <div class="field-label">Tu ID de sesión</div>
+            <div class="row-between">
+              <div class="field-label">Tu ID de equipo</div>
+              <span id="my-id-expiry" class="id-expiry-note">Renovación semanal</span>
+            </div>
             <div class="id-value" id="my-session-id">--- --- ---</div>
             <div class="inline-actions">
               <button id="btn-copy-id" class="btn btn-secondary btn-sm">Copiar ID</button>
@@ -286,7 +286,7 @@
                     id="sec-whitelist-input"
                     class="control-input"
                     type="text"
-                    placeholder="Nombre de equipo, comodín (ej. PLY*, SISTEMAS*) o ID"
+                    placeholder="Usuario (ej. Ing.*, Usuario-*), nombre de PC o ID"
                     spellcheck="false"
                   />
                   <button id="btn-sec-whitelist-add" class="btn btn-secondary btn-sm" type="button">Agregar</button>
@@ -461,15 +461,21 @@
             </div>
 
             <div class="settings-card">
-              <h3>Acerca de</h3>
+              <h3>Actualizaciones y versión</h3>
               <div class="row-between">
                 <div>
-                  <strong id="gen-app-version">Costamed Remote v1.0.3</strong>
-                  <div class="muted-text">Compatible con Windows 10 y Windows 11</div>
+                  <strong id="gen-app-version">Costamed Remote v1.0.4</strong>
+                  <div id="upd-status-text" class="muted-text">Tienes la versión más reciente.</div>
                 </div>
-                <button id="btn-gen-check-updates" class="btn btn-secondary btn-sm" type="button">
+                <button id="btn-upd-primary" class="btn btn-secondary btn-sm" type="button">
                   Revisar actualizaciones
                 </button>
+              </div>
+              <div id="upd-progress-wrap" class="upd-progress-wrap hidden">
+                <div class="upd-progress-track">
+                  <div id="upd-progress-fill" class="upd-progress-fill" style="width: 0%"></div>
+                </div>
+                <span id="upd-progress-text" class="upd-progress-text">0%</span>
               </div>
             </div>
           </div>
@@ -478,41 +484,6 @@
 
       <!-- Toast -->
       <div id="toast" class="toast hidden"></div>
-    </div>
-
-    <!-- Clean Minimal Update Dialog -->
-    <div id="update-modal" class="modal-backdrop hidden">
-      <div class="modal-dialog modal-update">
-        <div class="modal-top">
-          <h3>Actualizaciones</h3>
-          <button id="btn-close-update-modal" class="icon-close" title="Cerrar" aria-label="Cerrar">×</button>
-        </div>
-
-        <div class="update-body">
-          <div class="update-version-row">
-            <span>Versión actual</span>
-            <strong id="upd-current-version">v1.0.0</strong>
-          </div>
-
-          <p id="upd-status-text" class="update-status-line">Listo para revisar actualizaciones.</p>
-
-          <div id="upd-progress-wrap" class="upd-progress-wrap hidden">
-            <div class="upd-progress-track">
-              <div id="upd-progress-fill" class="upd-progress-fill" style="width: 0%"></div>
-            </div>
-            <span id="upd-progress-text" class="upd-progress-text">0%</span>
-          </div>
-
-          <button id="btn-upd-primary" class="btn btn-primary btn-full">
-            Revisar actualizaciones
-          </button>
-
-          <label class="checkbox-inline update-auto-check">
-            <input type="checkbox" id="chk-upd-auto" />
-            <span>Actualizar automáticamente una vez al día</span>
-          </label>
-        </div>
-      </div>
     </div>
 
     <!-- On-demand Remote PIN Prompt Modal -->
@@ -604,6 +575,9 @@
             <button class="btn-tool" data-combo="ctrl-shift-esc" title="Administrador de tareas">Tareas</button>
           </div>
 
+          <button id="btn-viewer-kb-lock" class="btn-tool active" title="Capturar atajos de Windows (Win+R, Alt+Tab) solo en el equipo remoto">
+            ⌨ Atajos
+          </button>
           <button id="btn-viewer-mute" class="btn-tool" title="Silenciar / Activar sonido remoto">🔊</button>
           <button id="btn-viewer-fullscreen" class="btn-tool" title="Pantalla completa">⛶</button>
           <button id="btn-viewer-disconnect" class="btn btn-danger btn-sm">Desconectar</button>

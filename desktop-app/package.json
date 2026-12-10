@@ -1,9 +1,9 @@
 {
   "name": "costamed-remote",
   "productName": "Costamed Remote",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "Aplicación de escritorio remoto de baja latencia para Windows 10+",
-  "author": "Costamed",
+  "author": "Ingeniero Jose Manuel Cruz Mendez",
   "main": "src/main/main.js",
   "repository": {
     "type": "git",
@@ -12,7 +12,7 @@
   "scripts": {
     "build:native": "powershell -ExecutionPolicy Bypass -File native/build-helper.ps1",
     "start": "electron .",
-    "dist": "npm run build:native && electron-builder --win --publish never",
+    "dist": "powershell -ExecutionPolicy Bypass -File scripts/build-signed.ps1",
     "release": "npm run build:native && electron-builder --win --publish always"
   },
   "dependencies": {
@@ -25,6 +25,7 @@
   "build": {
     "appId": "com.costamed.remote",
     "productName": "Costamed Remote",
+    "copyright": "Copyright © 2026 Ingeniero Jose Manuel Cruz Mendez - Costamed",
     "directories": {
       "output": "dist"
     },
@@ -47,6 +48,13 @@
       }
     ],
     "win": {
+      "verifyUpdateCodeSignature": false,
+      "signtoolOptions": {
+        "publisherName": [
+          "Ingeniero Jose Manuel Cruz Mendez"
+        ],
+        "rfc3161TimeStampServer": "http://timestamp.digicert.com"
+      },
       "target": [
         {
           "target": "nsis",

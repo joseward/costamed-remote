@@ -18,6 +18,19 @@ let profileManager = null;
 let selectedCaptureSourceId = null;
 let selectedCaptureDisplayId = null;
 let audioLoopbackEnabled = true;
+let viewerHookRequested = false;
+
+function syncKeyboardHookState() {
+  const shouldEnable = Boolean(
+    viewerHookRequested &&
+      mainWindow &&
+      !mainWindow.isDestroyed() &&
+      mainWindow.isFocused() &&
+      mainWindow.isVisible() &&
+      !mainWindow.isMinimized()
+  );
+  inputController.setKeyboardHook(shouldEnable);
+}
 
 const startedHidden = process.argv.includes("--hidden");
 
@@ -182,11 +195,19 @@ function createWindow(hideInitially = false) {
   mainWindow.on("close", (event) => {
     if (!isQuitting) {
       event.preventDefault();
+      inputController.setKeyboardHook(false);
       mainWindow.hide();
     }
   });
 
+  // Immediately release native OS keyboard hook whenever user clicks away onto their own PC
+  mainWindow.on("blur", () => inputController.setKeyboardHook(false));
+  mainWindow.on("hide", () => inputController.setKeyboardHook(false));
+  mainWindow.on("minimize", () => inputController.setKeyboardHook(false));
+  mainWindow.on("focus", () => syncKeyboardHookState());
+
   mainWindow.on("closed", () => {
+    inputController.setKeyboardHook(false);
     mainWindow = null;
   });
 }
@@ -221,6 +242,11 @@ app.whenReady().then(() => {
   ensureDefaultAutoStart();
   securityManager = new SecurityManager();
   profileManager = new ProfileManager();
+  inputController.onHookKey = (evt) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("hook-key", evt);
+    }
+  };
   inputController.start();
 
   // Hardware-accelerated screen + optional Windows WASAPI loopback audio capture
@@ -346,6 +372,19 @@ ipcMain.handle("show-window", () => {
   return true;
 });
 
+ipcMain.handle("minimize-window", () => {
+  if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) {
+    mainWindow.minimize();
+  }
+  return true;
+});
+
+ipcMain.handle("set-viewer-keyboard-hook", (_event, enabled) => {
+  viewerHookRequested = Boolean(enabled);
+  syncKeyboardHookState();
+  return viewerHookRequested;
+});
+
 ipcMain.handle("set-session-id", (_event, formattedId) => {
   currentSessionId = String(formattedId || "");
   rebuildTrayMenu();
@@ -390,10 +429,16 @@ ipcMain.handle("security-evaluate-incoming", (_event, { fromId, fromName, pin, m
 
   // 3. Check if caller supplied a secret (temporary PIN or unattended password)
   const supplied = String(pin || "").trim();
-  const hasAnySecretAuth = Boolean(tempPinEnabled) || Boolean(cfg.unattendedEnabled && cfg.hasUnattendedPassword);
+  const hasUnattended = Boolean(cfg.unattendedEnabled && cfg.hasUnattendedPassword);
+  const isWindowVisible = Boolean(mainWindow && mainWindow.isVisible() && !mainWindow.isMinimized());
+  const interactiveAllowed =
+    cfg.interactiveAccess === "always" || (cfg.interactiveAccess === "visible-only" && isWindowVisible);
+
+  // Temporary PIN is only accepted when interactive access is allowed; unattended password ALWAYS works
+  const tempPinAllowedNow = Boolean(tempPinEnabled) && interactiveAllowed;
 
   if (supplied && !manualApprovalRequested) {
-    const matchesTemp = Boolean(tempPinEnabled) && supplied === String(tempPin || "");
+    const matchesTemp = tempPinAllowedNow && supplied === String(tempPin || "");
     const matchesUnattended = securityManager.verifyUnattendedPassword(supplied);
     if (matchesTemp || matchesUnattended) {
       securityManager.clearFailedAuth(fromId);
@@ -411,15 +456,12 @@ ipcMain.handle("security-evaluate-incoming", (_event, { fromId, fromName, pin, m
   }
 
   // 4. Interactive access policy when no valid credential was supplied
-  if (!manualApprovalRequested && hasAnySecretAuth) {
-    // Allow viewer to enter PIN/unattended password (even if interactive access is restricted, unattended works)
+  if (!manualApprovalRequested && (tempPinAllowedNow || hasUnattended)) {
     return {
       action: "pin-required",
-      canAskApproval:
-        cfg.interactiveAccess === "always" ||
-        (cfg.interactiveAccess === "visible-only" && Boolean(mainWindow && mainWindow.isVisible() && !mainWindow.isMinimized())),
-      hasUnattended: Boolean(cfg.unattendedEnabled && cfg.hasUnattendedPassword),
-      hasTempPin: Boolean(tempPinEnabled),
+      canAskApproval: interactiveAllowed,
+      hasUnattended,
+      hasTempPin: tempPinAllowedNow,
     };
   }
 
@@ -430,23 +472,22 @@ ipcMain.handle("security-evaluate-incoming", (_event, { fromId, fromName, pin, m
     };
   }
 
-  if (cfg.interactiveAccess === "visible-only") {
-    const isVisible = Boolean(mainWindow && mainWindow.isVisible() && !mainWindow.isMinimized());
-    if (!isVisible) {
-      return {
-        action: "reject",
-        reason: "Este equipo solo acepta conexiones cuando la ventana de Costamed Remote está visible.",
-      };
-    }
+  if (cfg.interactiveAccess === "visible-only" && !isWindowVisible) {
+    return {
+      action: "reject",
+      reason: "Este equipo solo acepta conexiones cuando la ventana de Costamed Remote está visible.",
+    };
   }
 
   return { action: "prompt" };
 });
 
-// Profile / Privacy IPC
+// Profile / Privacy & Weekly ID IPC
 ipcMain.handle("profile-get", () => profileManager?.getPublicProfile());
 ipcMain.handle("profile-update", (_event, patch) => profileManager?.updateProfile(patch));
 ipcMain.handle("profile-pick-avatar", () => profileManager?.pickCustomAvatar(mainWindow));
+ipcMain.handle("weekly-id-get", () => profileManager?.getWeeklyIdState());
+ipcMain.handle("weekly-id-save", (_event, { id, forceReset }) => profileManager?.saveWeeklyId(id, Boolean(forceReset)));
 
 // Update Center IPC
 ipcMain.handle("updater-get-state", () => updateManager?.getState());
@@ -461,7 +502,10 @@ ipcMain.on("inject-input", (_event, payload) => {
   if (securityManager) {
     const cfg = securityManager.getPublicSettings();
     if (!cfg.allowInputControl) return;
-    if (payload && payload.t === "combo" && !cfg.allowSystemShortcuts) return;
+    if (!cfg.allowSystemShortcuts && payload) {
+      if (payload.t === "combo") return;
+      if ((payload.t === "kd" || payload.t === "ku") && (payload.vk === 0x5b || payload.vk === 0x5c)) return;
+    }
   }
   inputController.handleEvent(payload, selectedCaptureDisplayId);
 });

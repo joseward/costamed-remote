@@ -71,6 +71,7 @@ export class RemoteSession {
     this.pc = null;
     this.localStream = null;
     this.localAudioStream = null;
+    this.localAudioTrack = null;
     this.remoteStream = null;
     this.videoSender = null;
     this.audioSender = null;
@@ -283,6 +284,10 @@ export class RemoteSession {
       }
 
       if (audioTrack) {
+        if (this.localAudioTrack && this.localAudioTrack !== audioTrack) {
+          try { this.localAudioTrack.stop(); } catch {}
+        }
+        this.localAudioTrack = audioTrack;
         if (this.audioSender) {
           await this.audioSender.replaceTrack(audioTrack);
         } else {
@@ -375,6 +380,8 @@ export class RemoteSession {
       // Drop if buffer has queued data to keep movement strictly real-time
       if (this.moveChannel.bufferedAmount > 4096) return;
       this.moveChannel.send(JSON.stringify({ t: "mm", x, y }));
+    } else if (this.reliableChannel && this.reliableChannel.readyState === "open" && this.reliableChannel.bufferedAmount < 4096) {
+      this.reliableChannel.send(JSON.stringify({ t: "mm", x, y }));
     }
   }
 
@@ -459,6 +466,10 @@ export class RemoteSession {
     if (this.localStream) {
       for (const t of this.localStream.getTracks()) t.stop();
       this.localStream = null;
+    }
+    if (this.localAudioTrack) {
+      try { this.localAudioTrack.stop(); } catch {}
+      this.localAudioTrack = null;
     }
     if (this.localAudioStream) {
       for (const t of this.localAudioStream.getTracks()) t.stop();

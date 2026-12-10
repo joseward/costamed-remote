@@ -5,3 +5,8 @@ release/
 .DS_Store
 Thumbs.db
 desktop-app/native/InputHelper.exe
+certs/*.pfx
+certs/*.p12
+certs/*.key
+certs/*.password.txt
+
