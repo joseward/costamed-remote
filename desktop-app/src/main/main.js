@@ -2,11 +2,32 @@ const { app, BrowserWindow, desktopCapturer, ipcMain, screen, session, clipboard
 const os = require("os");
 const path = require("path");
 const { InputController } = require("./inputController");
+const { UpdateManager } = require("./updateManager");
 
 let mainWindow = null;
 const inputController = new InputController();
+let updateManager = null;
 let selectedCaptureSourceId = null;
 let selectedCaptureDisplayId = null;
+
+// Prevent multiple instances during updates
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  // Allow second instance ONLY if user explicitly passes --allow-multi (for local testing)
+  if (!process.argv.includes("--allow-multi")) {
+    // Allow local multi-window testing in dev mode; enforce single instance in packaged .exe
+    if (app.isPackaged) {
+      app.quit();
+    }
+  }
+}
+
+app.on("second-instance", () => {
+  if (mainWindow) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus();
+  }
+});
 
 // Low-latency Chromium / WebRTC tuning for Windows 10+
 app.commandLine.appendSwitch("enable-gpu-rasterization");
@@ -15,12 +36,14 @@ app.commandLine.appendSwitch("disable-background-timer-throttling");
 app.commandLine.appendSwitch("webrtc-max-cpu-consumption-percentage", "100");
 
 function createWindow() {
+  const iconPath = path.join(__dirname, "..", "..", "assets", "icon.ico");
   mainWindow = new BrowserWindow({
-    width: 1120,
-    height: 740,
-    minWidth: 880,
-    minHeight: 600,
+    width: 1140,
+    height: 760,
+    minWidth: 900,
+    minHeight: 620,
     title: "Costamed Remote",
+    icon: iconPath,
     backgroundColor: "#0b1220",
     autoHideMenuBar: true,
     webPreferences: {
@@ -97,7 +120,24 @@ app.whenReady().then(() => {
     }
   });
 
+  updateManager = new UpdateManager({
+    onStatusChange: (state) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send("update-status", state);
+      }
+    },
+    onBeforeQuitForUpdate: () => {
+      updateManager?.stopScheduler();
+      inputController.stop();
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.removeAllListeners("close");
+        mainWindow.destroy();
+      }
+    },
+  });
+
   createWindow();
+  updateManager.startDailyScheduler();
 
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
@@ -105,11 +145,13 @@ app.whenReady().then(() => {
 });
 
 app.on("window-all-closed", () => {
+  updateManager?.stopScheduler();
   inputController.stop();
   if (process.platform !== "darwin") app.quit();
 });
 
 app.on("before-quit", () => {
+  updateManager?.stopScheduler();
   inputController.stop();
 });
 
@@ -121,6 +163,8 @@ ipcMain.handle("get-system-info", () => {
     username: userInfo.username || "Usuario",
     platform: os.platform(),
     release: os.release(),
+    version: app.getVersion(),
+    isPackaged: app.isPackaged,
     defaultServerUrl: process.env.COSTAMED_SIGNAL_URL || "ws://localhost:9000",
   };
 });
@@ -146,6 +190,14 @@ ipcMain.handle("toggle-fullscreen", () => {
   mainWindow.setFullScreen(next);
   return next;
 });
+
+// Update Center IPC
+ipcMain.handle("updater-get-state", () => updateManager?.getState());
+ipcMain.handle("updater-check", () => updateManager?.checkForUpdates(true));
+ipcMain.handle("updater-download", () => updateManager?.downloadUpdate());
+ipcMain.handle("updater-install-now", () => updateManager?.quitAndInstallNow());
+ipcMain.handle("updater-set-mode", (_event, mode) => updateManager?.setMode(mode));
+ipcMain.handle("updater-open-releases", () => updateManager?.openReleasesPage());
 
 // Ultra-low-latency fire-and-forget input channel (no round-trip IPC promise)
 ipcMain.on("inject-input", (_event, payload) => {

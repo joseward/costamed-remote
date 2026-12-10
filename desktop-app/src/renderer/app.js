@@ -41,6 +41,33 @@ const elMetricRes = document.getElementById("metric-res");
 const elMetricCodec = document.getElementById("metric-codec");
 const elToast = document.getElementById("toast");
 
+// Update Center DOM Elements
+const elBtnOpenUpdates = document.getElementById("btn-open-updates");
+const elUpdateBtnDot = document.getElementById("update-btn-dot");
+const elUpdateBtnLabel = document.getElementById("update-btn-label");
+const elUpdateBanner = document.getElementById("update-banner");
+const elUpdateBannerTitle = document.getElementById("update-banner-title");
+const elUpdateBannerSub = document.getElementById("update-banner-sub");
+const elBtnBannerAction = document.getElementById("btn-banner-action");
+const elBtnBannerDismiss = document.getElementById("btn-banner-dismiss");
+
+const elUpdateModal = document.getElementById("update-modal");
+const elUpdCurrentVer = document.getElementById("upd-current-version");
+const elUpdRuntimeTag = document.getElementById("upd-runtime-tag");
+const elUpdLatestVer = document.getElementById("upd-latest-version");
+const elUpdLastChecked = document.getElementById("upd-last-checked");
+const elUpdStatusTitle = document.getElementById("upd-status-title");
+const elUpdStatusDesc = document.getElementById("upd-status-desc");
+const elUpdProgressWrap = document.getElementById("upd-progress-wrap");
+const elUpdProgressFill = document.getElementById("upd-progress-fill");
+const elUpdProgressText = document.getElementById("upd-progress-text");
+const elUpdReleaseNotes = document.getElementById("upd-release-notes");
+const elRadioUpdNotify = document.getElementById("radio-upd-notify");
+const elRadioUpdAuto = document.getElementById("radio-upd-auto");
+const elBtnUpdCheck = document.getElementById("btn-upd-check");
+const elBtnUpdDownload = document.getElementById("btn-upd-download");
+const elBtnUpdInstall = document.getElementById("btn-upd-install");
+
 // Application State
 let sysInfo = { hostname: "Equipo Windows", username: "Usuario", defaultServerUrl: "ws://localhost:9000" };
 let serverUrl = "";
@@ -58,6 +85,12 @@ let viewerSession = null;
 let pendingIncoming = null;
 let pendingOutboundTarget = null;
 let toastTimer = null;
+
+// Update Center State
+let updateState = null;
+let autoInstallCountdownTimer = null;
+let autoInstallSecondsLeft = 0;
+let bannerDismissedForVersion = null;
 
 // Mouse coalescing state for lowest latency without flooding the DataChannel
 let pendingMouseMove = null;
@@ -344,6 +377,7 @@ function closeHostSession(notifyPeer = true) {
       reason: "El anfitrión finalizó la sesión.",
     });
   }
+  maybeStartAutoInstallCountdown();
 }
 
 // ---------- Viewer Flow ----------
@@ -461,6 +495,7 @@ function closeViewerSession(notifyPeer = true) {
   }
   elRemoteVideo.srcObject = null;
   elViewerOverlay.classList.add("hidden");
+  maybeStartAutoInstallCountdown();
 }
 
 // ---------- Viewer Input Capture ----------
@@ -688,14 +723,284 @@ document.querySelectorAll("[data-combo]").forEach((btn) => {
   });
 });
 
+// ---------- Update Center (GitHub Releases) ----------
+function formatBytes(bytes) {
+  if (!bytes || bytes <= 0) return "0 MB";
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function formatDateTime(iso) {
+  if (!iso) return "Sin comprobar";
+  try {
+    const d = new Date(iso);
+    return d.toLocaleString("es-MX", {
+      day: "2-digit",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  } catch {
+    return "Reciente";
+  }
+}
+
+function isRemoteSessionActive() {
+  return Boolean(hostSession || viewerSession);
+}
+
+function cancelAutoInstallCountdown() {
+  if (autoInstallCountdownTimer) {
+    clearInterval(autoInstallCountdownTimer);
+    autoInstallCountdownTimer = null;
+  }
+  autoInstallSecondsLeft = 0;
+}
+
+function maybeStartAutoInstallCountdown() {
+  if (!updateState || updateState.status !== "downloaded") return;
+  if (updateState.mode !== "auto" || !updateState.isPackaged) return;
+  if (isRemoteSessionActive()) return;
+  if (bannerDismissedForVersion === updateState.latestVersion) return;
+  if (autoInstallCountdownTimer) return;
+
+  autoInstallSecondsLeft = 10;
+  elUpdateBanner.classList.remove("hidden");
+  elBtnBannerAction.textContent = "Cerrar e instalar ya";
+  elBtnBannerDismiss.textContent = "Posponer";
+
+  const tick = () => {
+    if (isRemoteSessionActive()) {
+      cancelAutoInstallCountdown();
+      renderUpdateState(updateState);
+      return;
+    }
+    elUpdateBannerTitle.textContent = `Actualización automática v${updateState.latestVersion} lista`;
+    elUpdateBannerSub.textContent = `Costamed Remote se cerrará en ${autoInstallSecondsLeft}s para instalar y volverá a abrirse automáticamente.`;
+    if (autoInstallSecondsLeft <= 0) {
+      cancelAutoInstallCountdown();
+      api.updaterInstallNow();
+      return;
+    }
+    autoInstallSecondsLeft -= 1;
+  };
+
+  tick();
+  autoInstallCountdownTimer = setInterval(tick, 1000);
+}
+
+function renderUpdateState(state) {
+  if (!state) return;
+  updateState = state;
+
+  elUpdCurrentVer.textContent = `v${state.currentVersion || "1.0.0"}`;
+  elUpdRuntimeTag.textContent = state.isPackaged ? "Instalador Windows (.exe)" : "Modo desarrollo";
+  elUpdLatestVer.textContent = state.latestVersion ? `v${state.latestVersion}` : "—";
+  elUpdLastChecked.textContent = `Revisado: ${formatDateTime(state.lastCheckedAt)}`;
+
+  elRadioUpdNotify.checked = state.mode !== "auto";
+  elRadioUpdAuto.checked = state.mode === "auto";
+
+  // Reset visibility
+  elBtnUpdCheck.disabled = state.status === "checking" || state.status === "downloading";
+  elBtnUpdDownload.classList.add("hidden");
+  elBtnUpdInstall.classList.add("hidden");
+  elUpdProgressWrap.classList.add("hidden");
+
+  if (state.releaseNotes && state.releaseNotes.trim()) {
+    elUpdReleaseNotes.textContent = state.releaseNotes.trim();
+    elUpdReleaseNotes.classList.remove("hidden");
+  } else {
+    elUpdReleaseNotes.classList.add("hidden");
+  }
+
+  // Topbar pill indicator & modal details
+  elBtnOpenUpdates.classList.remove("has-update");
+  elUpdateBtnDot.classList.add("hidden");
+
+  switch (state.status) {
+    case "checking":
+      elUpdateBtnLabel.textContent = "↻ Comprobando...";
+      elUpdStatusTitle.textContent = "Consultando GitHub Releases...";
+      elUpdStatusDesc.textContent = `Buscando nuevas versiones en ${state.repoSlug}.`;
+      break;
+
+    case "available":
+      elBtnOpenUpdates.classList.add("has-update");
+      elUpdateBtnDot.classList.remove("hidden");
+      elUpdateBtnLabel.textContent = `Nueva v${state.latestVersion}`;
+      elUpdStatusTitle.textContent = `Nueva versión disponible: v${state.latestVersion}`;
+      elUpdStatusDesc.textContent = state.isPackaged
+        ? "Lista para descargar e instalar desde GitHub."
+        : "Detectada en GitHub Releases. Instala la versión empaquetada (.exe) para actualizar en 1 clic.";
+      elBtnUpdDownload.classList.remove("hidden");
+      elBtnUpdDownload.textContent = state.isPackaged ? "Descargar actualización" : "Abrir descarga en GitHub";
+
+      if (bannerDismissedForVersion !== state.latestVersion) {
+        elUpdateBannerTitle.textContent = `Nueva versión disponible: Costamed Remote v${state.latestVersion}`;
+        elUpdateBannerSub.textContent =
+          "Se cerrará la app durante la instalación y volverá a abrirse actualizada automáticamente.";
+        elBtnBannerAction.textContent = state.isPackaged ? "Descargar e instalar" : "Ver actualización";
+        elBtnBannerDismiss.textContent = "Más tarde";
+        elUpdateBanner.classList.remove("hidden");
+      }
+      break;
+
+    case "downloading": {
+      elBtnOpenUpdates.classList.add("has-update");
+      elUpdateBtnDot.classList.remove("hidden");
+      elUpdateBtnLabel.textContent = `Descargando ${state.progress}%`;
+      elUpdStatusTitle.textContent = `Descargando Costamed Remote v${state.latestVersion}...`;
+      const speed = state.bytesPerSecond ? ` · ${formatBytes(state.bytesPerSecond)}/s` : "";
+      elUpdStatusDesc.textContent = `Descargando desde GitHub Releases (${formatBytes(state.transferred)} / ${formatBytes(state.total)}${speed}).`;
+      elUpdProgressWrap.classList.remove("hidden");
+      elUpdProgressFill.style.width = `${state.progress}%`;
+      elUpdProgressText.textContent = `${state.progress}%`;
+      break;
+    }
+
+    case "downloaded":
+      elBtnOpenUpdates.classList.add("has-update");
+      elUpdateBtnDot.classList.remove("hidden");
+      elUpdateBtnLabel.textContent = `Instalar v${state.latestVersion}`;
+      elUpdStatusTitle.textContent = `Actualización v${state.latestVersion} lista para instalar`;
+      elUpdStatusDesc.textContent =
+        "Al instalar, Costamed Remote se cerrará por completo hasta finalizar la instalación y se abrirá automáticamente.";
+      elUpdProgressWrap.classList.remove("hidden");
+      elUpdProgressFill.style.width = "100%";
+      elUpdProgressText.textContent = "100% — Descarga verificada";
+      elBtnUpdInstall.classList.remove("hidden");
+
+      if (state.mode === "auto" && state.isPackaged) {
+        if (isRemoteSessionActive()) {
+          elUpdateBannerTitle.textContent = `Actualización v${state.latestVersion} descargada`;
+          elUpdateBannerSub.textContent =
+            "Esperando a que finalice la sesión remota activa para instalar automáticamente.";
+          elBtnBannerAction.textContent = "Instalar ahora";
+          elBtnBannerDismiss.textContent = "Posponer";
+          elUpdateBanner.classList.remove("hidden");
+        } else {
+          maybeStartAutoInstallCountdown();
+        }
+      } else if (bannerDismissedForVersion !== state.latestVersion) {
+        elUpdateBannerTitle.textContent = `Actualización v${state.latestVersion} lista para instalar`;
+        elUpdateBannerSub.textContent =
+          "La aplicación se cerrará por completo mientras se instala y volverá a abrir sola.";
+        elBtnBannerAction.textContent = "Cerrar e instalar ahora";
+        elBtnBannerDismiss.textContent = "Más tarde";
+        elUpdateBanner.classList.remove("hidden");
+      }
+      break;
+
+    case "not-available":
+      elUpdateBtnLabel.textContent = "↻ Actualizaciones";
+      elUpdStatusTitle.textContent = "Costamed Remote está actualizado";
+      elUpdStatusDesc.textContent =
+        state.releaseName === "Sin releases publicados aún"
+          ? `Aún no hay Releases publicados en ${state.repoSlug}. En cuanto subas un .exe a Releases, aparecerá aquí.`
+          : `Tienes la versión más reciente (v${state.currentVersion}). Próxima revisión automática en 24 horas.`;
+      elUpdateBanner.classList.add("hidden");
+      break;
+
+    case "error":
+      elUpdateBtnLabel.textContent = "↻ Actualizaciones";
+      elUpdStatusTitle.textContent = "No se pudo comprobar actualizaciones";
+      elUpdStatusDesc.textContent = state.error || "Verifica tu conexión a Internet o intenta más tarde.";
+      break;
+
+    default:
+      elUpdateBtnLabel.textContent = "↻ Actualizaciones";
+      elUpdStatusTitle.textContent = "Listo para comprobar actualizaciones";
+      elUpdStatusDesc.textContent =
+        "Costamed Remote comprueba automáticamente 1 vez al día si hay correcciones en GitHub.";
+      break;
+  }
+}
+
+elBtnOpenUpdates.addEventListener("click", async () => {
+  elUpdateModal.classList.remove("hidden");
+  const st = await api.updaterGetState();
+  renderUpdateState(st);
+});
+
+document.getElementById("btn-close-update-modal").addEventListener("click", () => {
+  elUpdateModal.classList.add("hidden");
+});
+
+elUpdateModal.addEventListener("click", (e) => {
+  if (e.target === elUpdateModal) elUpdateModal.classList.add("hidden");
+});
+
+elBtnUpdCheck.addEventListener("click", async () => {
+  bannerDismissedForVersion = null;
+  await api.updaterCheck();
+});
+
+elBtnUpdDownload.addEventListener("click", async () => {
+  await api.updaterDownload();
+});
+
+elBtnUpdInstall.addEventListener("click", () => {
+  cancelAutoInstallCountdown();
+  closeHostSession(true);
+  closeViewerSession(true);
+  api.updaterInstallNow();
+});
+
+document.getElementById("btn-upd-open-github").addEventListener("click", () => {
+  api.updaterOpenReleases();
+});
+
+elRadioUpdNotify.addEventListener("change", async () => {
+  if (elRadioUpdNotify.checked) {
+    cancelAutoInstallCountdown();
+    const st = await api.updaterSetMode("notify");
+    renderUpdateState(st);
+    showToast("Modo de actualización: Notificarme y elegir");
+  }
+});
+
+elRadioUpdAuto.addEventListener("change", async () => {
+  if (elRadioUpdAuto.checked) {
+    bannerDismissedForVersion = null;
+    const st = await api.updaterSetMode("auto");
+    renderUpdateState(st);
+    showToast("Modo de actualización: Automática 1 vez al día");
+  }
+});
+
+elBtnBannerAction.addEventListener("click", async () => {
+  if (!updateState) return;
+  if (updateState.status === "downloaded") {
+    cancelAutoInstallCountdown();
+    closeHostSession(true);
+    closeViewerSession(true);
+    api.updaterInstallNow();
+  } else if (updateState.status === "available") {
+    elUpdateModal.classList.remove("hidden");
+    await api.updaterDownload();
+  }
+});
+
+elBtnBannerDismiss.addEventListener("click", () => {
+  cancelAutoInstallCountdown();
+  if (updateState?.latestVersion) {
+    bannerDismissedForVersion = updateState.latestVersion;
+  }
+  elUpdateBanner.classList.add("hidden");
+});
+
 // ---------- Boot ----------
 async function init() {
   sysInfo = await api.getSystemInfo();
-  elDeviceSubtitle.textContent = `${sysInfo.hostname} · ${sysInfo.username} · Windows`;
+  elDeviceSubtitle.textContent = `${sysInfo.hostname} · ${sysInfo.username} · v${sysInfo.version || "1.0.0"}`;
   elMyPin.textContent = myPin;
 
   serverUrl = localStorage.getItem("costamed.serverUrl") || sysInfo.defaultServerUrl || "ws://localhost:9000";
   elInputServerUrl.value = serverUrl;
+
+  api.onUpdateStatus((state) => renderUpdateState(state));
+  const initialUpdate = await api.updaterGetState();
+  renderUpdateState(initialUpdate);
 
   await refreshLocalDisplays();
   connectSignaling();

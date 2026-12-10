@@ -1,13 +1,15 @@
 const { spawn } = require("child_process");
 const path = require("path");
 const fs = require("fs");
-const { screen } = require("electron");
+const { app, screen } = require("electron");
 
 class InputController {
   constructor() {
     this.proc = null;
     this.ready = false;
-    this.helperPath = path.join(__dirname, "..", "..", "native", "InputHelper.exe");
+    this.helperPath = app.isPackaged
+      ? path.join(process.resourcesPath, "native", "InputHelper.exe")
+      : path.join(__dirname, "..", "..", "native", "InputHelper.exe");
   }
 
   start() {

@@ -1,0 +1,43 @@
+name: Publicar Release Windows (Costamed Remote)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Descargar código
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: desktop-app/package-lock.json
+
+      - name: Instalar dependencias de desktop-app
+        working-directory: desktop-app
+        run: npm ci
+
+      - name: Compilar InputHelper.exe y publicar instalador Windows (.exe + latest.yml)
+        working-directory: desktop-app
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if ("${{ github.ref_type }}" -eq "tag") {
+            $assets = gh release view "${{ github.ref_name }}" --json assets -q ".assets[].name" 2>$null
+            if ($assets -contains "latest.yml") {
+              Write-Host "Release ${{ github.ref_name }} ya contiene latest.yml; omitiendo duplicado."
+              exit 0
+            }
+          }
+          npm run release

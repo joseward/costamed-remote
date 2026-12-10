@@ -1,6 +1,6 @@
 # Costamed Remote
 
-Aplicación de escritorio remoto de **baja latencia** compatible con **Windows 10 y Windows 11**, con asignación automática de un **ID único de 9 dígitos** cada vez que un usuario abre la aplicación.
+Aplicación de escritorio remoto de **baja latencia** compatible con **Windows 10 y Windows 11**, con asignación automática de un **ID único de 9 dígitos** en cada sesión y **Centro de Actualizaciones conectado a GitHub Releases**.
 
 ## Arquitectura (Baja Latencia)
 
@@ -13,27 +13,40 @@ Aplicación de escritorio remoto de **baja latencia** compatible con **Windows 1
    - **Video acelerado por hardware**: Captura de pantalla nativa de Windows 10/11 (WGC/DXGI) transmitida por WebRTC priorizando **H.264 / VP8** a **60 FPS** con búfer de reproducción mínimo (`playoutDelayHint = 0`).
    - **Doble canal UDP de control (`RTCDataChannel`)**:
      - `input-move` (UDP no bloqueante, `maxRetransmits: 0`) para movimiento fluido de mouse sin acumulación de retraso.
-     - `input-reliable` (confiable) para clics, rueda, teclado, cambio de monitor y medición de latencia RTT en vivo.
+     - `input-reliable` (confiable) para clics, rueda, teclado, cambio de pantalla y telemetría **RTT (ms) / FPS / códec** en vivo.
    - **Inyección nativa Win32 (`native/InputHelper.exe`)**: Compilado en C# (.NET Framework incluido en Windows 10/11) usando `SendInput`, soporte **Per-Monitor DPI Aware v2**, multi-monitor y entrada Unicode para caracteres en español (`ñ`, acentos, `@`, `¿`).
+   - **Centro de Actualizaciones (GitHub Releases)**:
+     - Ubicado junto al indicador **En línea**, conectado a `joseward/costamed-remote`.
+     - Comprueba automáticamente **1 vez al día** si existe una nueva versión.
+     - Permite elegir entre **notificar al usuario para decidir instalar** o **actualizar automáticamente 1 vez al día** (esperando si hay una sesión remota activa).
+     - Al instalar, **cierra por completo la aplicación** hasta finalizar la instalación y **la vuelve a abrir automáticamente** ya actualizada.
 
 ## Cómo usarlo
 
-### 1. Inicio rápido en este equipo (prueba local)
+### 1. Inicio rápido en desarrollo
 Haz doble clic en **`iniciar-todo.bat`** (inicia el servidor de señalización y la app de escritorio).
-- Si deseas probar una conexión en el mismo equipo, abre una segunda instancia ejecutando **`iniciar-app.bat`** — verás que cada ventana recibe un ID distinto.
+- Para probar dos equipos en la misma PC, abre una segunda instancia con **`iniciar-app.bat`**.
 
-### 2. Uso entre dos equipos Windows 10/11 (Red local / VPN)
-1. En un equipo (o servidor central), ejecuta **`iniciar-servidor.bat`**. En la consola verás la dirección de red LAN, por ejemplo:
-   ```
-   ws://192.168.1.50:9000
-   ```
-2. En los demás equipos Windows 10/11, abre **Costamed Remote**, haz clic en **⚙ Servidor**, pega `ws://192.168.1.50:9000` y presiona **Guardar y reconectar**.
-3. Cada usuario recibirá automáticamente su propio **ID de sesión** de 9 dígitos.
-4. Escribe el ID del otro usuario y haz clic en **Conectar al equipo remoto**.
+### 2. Uso entre varios equipos Windows 10/11 (Red local / VPN)
+1. En el equipo servidor, ejecuta **`iniciar-servidor.bat`**. Anota la dirección LAN mostrada, por ejemplo `ws://192.168.1.50:9000`.
+2. Instala `Costamed-Remote-Setup-X.Y.Z.exe` en cada PC Windows 10/11.
+3. En **Costamed Remote**, abre **⚙ Servidor**, guarda `ws://192.168.1.50:9000` y presiona **Guardar y reconectar**.
 
-## Estructura del proyecto
+### 3. Generar instalador `.exe` y publicar actualizaciones en GitHub
+- **Compilar instalador `.exe` local**:
+  ```powershell
+  cd desktop-app
+  npm run dist
+  ```
+  Genera `desktop-app/dist/Costamed-Remote-Setup-X.Y.Z.exe` y `desktop-app/dist/latest.yml`.
 
-- `signaling-server/server.js` — Servidor WebSocket de IDs y señalización WebRTC.
-- `desktop-app/native/InputHelper.cs` — Helper nativo Win32 (`SendInput`) para mouse y teclado.
-- `desktop-app/src/main/` — Proceso principal de Electron, captura de pantallas y puente de entrada nativo.
-- `desktop-app/src/renderer/` — Motor WebRTC de baja latencia, mapeador de teclado/mouse e interfaz de usuario.
+- **Publicar una nueva actualización para todos los equipos**:
+  1. Sube la versión en `desktop-app/package.json` (por ejemplo de `1.0.0` a `1.0.1`).
+  2. Haz commit y crea un tag `v1.0.1`:
+     ```powershell
+     git add .
+     git commit -m "fix: descripcion de la correccion"
+     git tag v1.0.1
+     git push origin main --tags
+     ```
+  3. GitHub Actions compilará y publicará automáticamente el nuevo `.exe` + `latest.yml` en **Releases** de `joseward/costamed-remote`, y todos los equipos instalados recibirán la actualización.

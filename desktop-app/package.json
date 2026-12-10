@@ -3,12 +3,69 @@
   "productName": "Costamed Remote",
   "version": "1.0.0",
   "description": "Aplicación de escritorio remoto de baja latencia para Windows 10+",
+  "author": "Costamed",
   "main": "src/main/main.js",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/joseward/costamed-remote.git"
+  },
   "scripts": {
     "build:native": "powershell -ExecutionPolicy Bypass -File native/build-helper.ps1",
-    "start": "electron ."
+    "start": "electron .",
+    "dist": "npm run build:native && electron-builder --win --publish never",
+    "release": "npm run build:native && electron-builder --win --publish always"
+  },
+  "dependencies": {
+    "electron-updater": "^6.6.2"
   },
   "devDependencies": {
-    "electron": "^35.0.0"
+    "electron": "^35.0.0",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "com.costamed.remote",
+    "productName": "Costamed Remote",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "native/InputHelper.exe",
+        "to": "native/InputHelper.exe"
+      }
+    ],
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "joseward",
+        "repo": "costamed-remote"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.ico",
+      "artifactName": "Costamed-Remote-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "runAfterFinish": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Costamed Remote",
+      "deleteAppDataOnUninstall": false
+    }
   }
 }
