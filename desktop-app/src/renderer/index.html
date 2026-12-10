@@ -12,39 +12,31 @@
   </head>
   <body>
     <div id="app" class="app-shell">
-      <!-- Top Header -->
+      <!-- Clean Windows-style Top Bar -->
       <header class="topbar">
         <div class="brand">
-          <div class="brand-logo" aria-hidden="true">
-            <svg viewBox="0 0 36 36" fill="none">
-              <rect width="36" height="36" rx="10" fill="url(#cmGrad)" />
-              <path d="M18 9v18M9 18h18" stroke="#ffffff" stroke-width="3.2" stroke-linecap="round" />
-              <circle cx="27" cy="9" r="3.2" fill="#34d399" stroke="#0b1220" stroke-width="1.5" />
-              <defs>
-                <linearGradient id="cmGrad" x1="0" y1="0" x2="36" y2="36" gradientUnits="userSpaceOnUse">
-                  <stop stop-color="#0ea5e9" />
-                  <stop offset="1" stop-color="#0d9488" />
-                </linearGradient>
-              </defs>
+          <div class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 28 28" fill="none">
+              <rect width="28" height="28" rx="6" fill="#0b6bcb" />
+              <path d="M14 7v14M7 14h14" stroke="#ffffff" stroke-width="2.8" stroke-linecap="round" />
             </svg>
           </div>
-          <div>
-            <div class="brand-name">Costamed Remote</div>
-            <div class="brand-sub" id="device-subtitle">Escritorio remoto de baja latencia · Windows</div>
-          </div>
+          <span class="brand-name">Costamed Remote</span>
+          <span class="brand-device" id="device-subtitle"></span>
         </div>
 
         <div class="topbar-right">
-          <div class="server-pill" id="server-status-pill" title="Estado del servidor de señalización">
+          <div class="status-inline" id="server-status-pill" title="Estado de conexión">
             <span class="status-dot" id="server-status-dot"></span>
             <span id="server-status-text">Conectando...</span>
           </div>
-          <button id="btn-open-updates" class="btn btn-update-pill" title="Centro de Actualizaciones (GitHub)">
-            <span class="update-indicator hidden" id="update-btn-dot"></span>
-            <span id="update-btn-label">↻ Actualizaciones</span>
+          <span class="topbar-sep"></span>
+          <button id="btn-open-updates" class="topbar-btn" title="Actualizaciones">
+            <span class="update-dot hidden" id="update-btn-dot"></span>
+            <span id="update-btn-label">Actualizaciones</span>
           </button>
-          <button id="btn-toggle-settings" class="btn btn-ghost" title="Configurar servidor">
-            ⚙ Servidor
+          <button id="btn-toggle-settings" class="topbar-btn" title="Configurar servidor">
+            Servidor
           </button>
         </div>
       </header>
@@ -52,107 +44,86 @@
       <!-- Collapsible Server Settings Bar -->
       <section id="server-settings-bar" class="settings-bar hidden">
         <div class="settings-row">
-          <label for="input-server-url">Servidor de señalización (WebSocket):</label>
+          <label for="input-server-url">Servidor:</label>
           <input
             id="input-server-url"
             type="text"
             placeholder="ws://192.168.1.10:9000"
             spellcheck="false"
           />
-          <button id="btn-save-server" class="btn btn-primary btn-sm">Guardar y reconectar</button>
+          <button id="btn-save-server" class="btn btn-primary btn-sm">Guardar</button>
         </div>
       </section>
 
-      <!-- Update Notification Banner (when update is available or auto-installing) -->
-      <section id="update-banner" class="update-banner hidden">
-        <div class="update-banner-info">
-          <span class="update-banner-icon">⬆</span>
-          <div>
-            <strong id="update-banner-title">Nueva actualización disponible</strong>
-            <div id="update-banner-sub" class="update-banner-sub">Conectado a GitHub Releases</div>
-          </div>
+      <!-- Minimal Update Notification Strip -->
+      <section id="update-banner" class="notice-bar hidden">
+        <div class="notice-text">
+          <strong id="update-banner-title">Actualización disponible</strong>
+          <span id="update-banner-sub"></span>
         </div>
-        <div class="update-banner-actions">
-          <button id="btn-banner-action" class="btn btn-primary btn-sm">Instalar ahora</button>
-          <button id="btn-banner-dismiss" class="btn btn-ghost btn-sm">Más tarde</button>
+        <div class="notice-actions">
+          <button id="btn-banner-action" class="btn btn-primary btn-sm">Instalar</button>
+          <button id="btn-banner-dismiss" class="btn btn-ghost btn-sm">Después</button>
         </div>
       </section>
 
-      <!-- Active Host Session Alert Banner -->
+      <!-- Active Host Session Banner -->
       <section id="host-active-banner" class="host-banner hidden">
         <div class="host-banner-info">
-          <span class="pulse-dot"></span>
-          <div>
-            <strong>Sesión remota activa en este equipo</strong>
-            <div id="host-peer-label" class="host-banner-sub">Conectado con —</div>
-          </div>
+          <span class="live-dot"></span>
+          <span id="host-peer-label">Sesión activa en este equipo</span>
         </div>
-        <button id="btn-host-disconnect" class="btn btn-danger">Finalizar sesión</button>
+        <button id="btn-host-disconnect" class="btn btn-danger btn-sm">Finalizar sesión</button>
       </section>
 
-      <!-- Main Dashboard -->
+      <!-- Main Workspace -->
       <main id="dashboard-view" class="dashboard">
-        <!-- Left Card: This PC (Host) -->
-        <section class="card">
-          <div class="card-header">
-            <div>
-              <h2>Este puesto de trabajo</h2>
-              <p class="card-desc">Comparte este ID para permitir que alguien se conecte a tu pantalla.</p>
-            </div>
-            <span class="badge">Anfitrión</span>
-          </div>
+        <!-- Left Panel: Host -->
+        <section class="panel">
+          <div class="panel-title">Este equipo</div>
 
-          <div class="id-box">
-            <div class="id-label">Tu ID de sesión</div>
+          <div class="id-block">
+            <div class="field-label">Tu ID de sesión</div>
             <div class="id-value" id="my-session-id">--- --- ---</div>
-            <div class="id-actions">
-              <button id="btn-copy-id" class="btn btn-secondary">Copiar ID</button>
-              <button id="btn-regen-id" class="btn btn-ghost">Nuevo ID</button>
+            <div class="inline-actions">
+              <button id="btn-copy-id" class="btn btn-secondary btn-sm">Copiar ID</button>
+              <button id="btn-regen-id" class="btn btn-ghost btn-sm">Generar nuevo</button>
             </div>
           </div>
 
-          <div class="pin-row">
-            <div class="pin-info">
-              <span class="field-label">PIN temporal de sesión</span>
-              <div class="pin-display">
+          <div class="divider"></div>
+
+          <div class="row-between">
+            <div>
+              <div class="field-label">PIN temporal</div>
+              <div class="pin-inline">
                 <code id="my-session-pin">------</code>
-                <button id="btn-copy-pin" class="btn btn-ghost btn-xs">Copiar</button>
-                <button id="btn-regen-pin" class="btn btn-ghost btn-xs">Cambiar</button>
+                <button id="btn-copy-pin" class="link-btn" type="button">Copiar</button>
+                <button id="btn-regen-pin" class="link-btn" type="button">Cambiar</button>
               </div>
             </div>
-            <label class="toggle-label">
+            <label class="checkbox-inline">
               <input type="checkbox" id="chk-auto-pin" checked />
-              <span>Acceso directo con PIN</span>
+              <span>Acceso con PIN</span>
             </label>
           </div>
 
           <div class="field-group">
-            <div class="field-header">
-              <label for="select-local-display" class="field-label">Pantalla a compartir</label>
-              <button id="btn-refresh-displays" class="btn btn-ghost btn-xs">Actualizar</button>
+            <div class="row-between">
+              <label for="select-local-display" class="field-label">Pantalla</label>
+              <button id="btn-refresh-displays" class="link-btn" type="button">Actualizar</button>
             </div>
-            <select id="select-local-display" class="input-select"></select>
-          </div>
-
-          <div class="info-note">
-            Cada vez que abres <strong>Costamed Remote</strong> recibes un ID nuevo. La transmisión viaja directa por
-            <strong>WebRTC P2P (UDP)</strong> con aceleración por hardware para lograr la menor latencia posible.
+            <select id="select-local-display" class="control-input"></select>
           </div>
         </section>
 
-        <!-- Right Card: Connect to Remote PC (Viewer) -->
-        <section class="card card-accent">
-          <div class="card-header">
-            <div>
-              <h2>Conectar a equipo remoto</h2>
-              <p class="card-desc">Ingresa el ID de 9 dígitos del otro usuario de Costamed Remote.</p>
-            </div>
-            <span class="badge badge-accent">Cliente</span>
-          </div>
+        <!-- Right Panel: Connect -->
+        <section class="panel">
+          <div class="panel-title">Conectar a equipo remoto</div>
 
           <form id="connect-form" class="connect-form">
             <div class="field-group">
-              <label for="input-remote-id" class="field-label">ID del equipo remoto</label>
+              <label for="input-remote-id" class="field-label">ID remoto</label>
               <input
                 id="input-remote-id"
                 class="input-id"
@@ -170,135 +141,87 @@
                 <label for="input-remote-pin" class="field-label">PIN (opcional)</label>
                 <input
                   id="input-remote-pin"
-                  class="input-text"
+                  class="control-input"
                   type="text"
                   inputmode="numeric"
                   maxlength="6"
-                  placeholder="Si no lo sabes, déjalo vacío"
+                  placeholder="Opcional"
                   autocomplete="off"
                 />
               </div>
 
               <div class="field-group">
-                <label for="select-quality" class="field-label">Perfil de rendimiento</label>
-                <select id="select-quality" class="input-select">
-                  <option value="low-latency" selected>Ultra Baja Latencia (60 FPS)</option>
-                  <option value="balanced">Equilibrado (60 FPS HD)</option>
-                  <option value="sharp">Alta Nitidez (Detalle)</option>
+                <label for="select-quality" class="field-label">Calidad</label>
+                <select id="select-quality" class="control-input">
+                  <option value="low-latency" selected>Baja latencia (60 FPS)</option>
+                  <option value="balanced">Equilibrado (HD)</option>
+                  <option value="sharp">Alta nitidez</option>
                 </select>
               </div>
             </div>
 
             <div id="connect-feedback" class="feedback hidden"></div>
 
-            <button id="btn-connect" type="submit" class="btn btn-primary btn-lg">
-              Conectar al equipo remoto
+            <button id="btn-connect" type="submit" class="btn btn-primary btn-connect">
+              Conectar
             </button>
           </form>
-
-          <div class="tips-box">
-            <div class="tips-title">Optimizado para baja latencia</div>
-            <ul>
-              <li>Video WebRTC acelerado por GPU (H.264 / VP8) a 60 FPS</li>
-              <li>Canal UDP dedicado para mouse sin bloqueo de paquetes</li>
-              <li>Control nativo Win32 SendInput compatible con Windows 10 y 11</li>
-            </ul>
-          </div>
         </section>
       </main>
 
-      <!-- Toast Notification -->
+      <!-- Toast -->
       <div id="toast" class="toast hidden"></div>
     </div>
 
-    <!-- Update Center Modal -->
+    <!-- Clean Minimal Update Dialog -->
     <div id="update-modal" class="modal-backdrop hidden">
-      <div class="modal-card modal-update">
-        <div class="modal-header-row">
-          <div>
-            <div class="modal-badge">GitHub Releases · joseward/costamed-remote</div>
-            <h3>Centro de Actualizaciones</h3>
-          </div>
-          <button id="btn-close-update-modal" class="btn btn-ghost btn-xs" title="Cerrar">✕</button>
+      <div class="modal-dialog modal-update">
+        <div class="modal-top">
+          <h3>Actualizaciones</h3>
+          <button id="btn-close-update-modal" class="icon-close" title="Cerrar" aria-label="Cerrar">×</button>
         </div>
 
-        <div class="update-versions-grid">
-          <div class="version-box">
-            <span class="version-label">Versión instalada</span>
+        <div class="update-body">
+          <div class="update-version-row">
+            <span>Versión actual</span>
             <strong id="upd-current-version">v1.0.0</strong>
-            <span class="version-tag" id="upd-runtime-tag">Instalador Windows</span>
           </div>
-          <div class="version-box">
-            <span class="version-label">Última en GitHub</span>
-            <strong id="upd-latest-version">—</strong>
-            <span class="version-tag" id="upd-last-checked">Sin comprobar</span>
-          </div>
-        </div>
 
-        <div id="upd-status-box" class="upd-status-box">
-          <div id="upd-status-title" class="upd-status-title">Listo para comprobar actualizaciones</div>
-          <div id="upd-status-desc" class="upd-status-desc">
-            Costamed Remote comprueba automáticamente 1 vez al día si hay correcciones nuevas en GitHub.
-          </div>
+          <p id="upd-status-text" class="update-status-line">Listo para revisar actualizaciones.</p>
+
           <div id="upd-progress-wrap" class="upd-progress-wrap hidden">
             <div class="upd-progress-track">
               <div id="upd-progress-fill" class="upd-progress-fill" style="width: 0%"></div>
             </div>
-            <div id="upd-progress-text" class="upd-progress-text">0%</div>
+            <span id="upd-progress-text" class="upd-progress-text">0%</span>
           </div>
-          <pre id="upd-release-notes" class="upd-release-notes hidden"></pre>
-        </div>
 
-        <div class="upd-mode-box">
-          <div class="field-label">Comportamiento diario de actualización (1 vez al día)</div>
-          <label class="radio-option">
-            <input type="radio" name="upd-mode" value="notify" id="radio-upd-notify" checked />
-            <div>
-              <strong>Notificarme y decidir cuándo instalar</strong>
-              <span>Avisa cuando exista una nueva versión para que tú elijas instalarla.</span>
-            </div>
+          <button id="btn-upd-primary" class="btn btn-primary btn-full">
+            Revisar actualizaciones
+          </button>
+
+          <label class="checkbox-inline update-auto-check">
+            <input type="checkbox" id="chk-upd-auto" />
+            <span>Actualizar automáticamente una vez al día</span>
           </label>
-          <label class="radio-option">
-            <input type="radio" name="upd-mode" value="auto" id="radio-upd-auto" />
-            <div>
-              <strong>Actualizar automáticamente 1 vez al día</strong>
-              <span>Descarga e instala sola cuando no haya sesión activa; cierra la app y la vuelve a abrir actualizada.</span>
-            </div>
-          </label>
-        </div>
-
-        <div class="upd-restart-note">
-          Al instalar una actualización, <strong>Costamed Remote se cerrará por completo</strong> mientras aplica los
-          cambios y <strong>volverá a abrirse automáticamente</strong> al terminar.
-        </div>
-
-        <div class="modal-actions update-modal-actions">
-          <button id="btn-upd-open-github" class="btn btn-ghost btn-sm">Ver en GitHub</button>
-          <div class="update-modal-right">
-            <button id="btn-upd-check" class="btn btn-secondary">Buscar ahora</button>
-            <button id="btn-upd-download" class="btn btn-primary hidden">Descargar actualización</button>
-            <button id="btn-upd-install" class="btn btn-primary hidden">Cerrar e instalar ahora</button>
-          </div>
         </div>
       </div>
     </div>
 
-    <!-- Incoming Connection Request Modal -->
+    <!-- Incoming Connection Modal -->
     <div id="incoming-modal" class="modal-backdrop hidden">
-      <div class="modal-card">
-        <div class="modal-badge">Solicitud de acceso remoto</div>
-        <h3>Un usuario quiere conectarse a este equipo</h3>
-        <div class="modal-peer-box">
-          <div class="modal-peer-name" id="incoming-peer-name">Equipo Windows</div>
-          <div class="modal-peer-id" id="incoming-peer-id">000 000 000</div>
+      <div class="modal-dialog">
+        <div class="modal-top">
+          <h3>Solicitud de conexión</h3>
         </div>
-        <p class="modal-desc">
-          Al aceptar, el usuario podrá ver tu pantalla y controlar el mouse y el teclado. Puedes cortar la sesión en
-          cualquier momento.
-        </p>
-        <div class="modal-actions">
+        <div class="incoming-peer">
+          <strong id="incoming-peer-name">Equipo Windows</strong>
+          <span id="incoming-peer-id">000 000 000</span>
+        </div>
+        <p class="modal-note">¿Deseas permitir el control remoto de este equipo?</p>
+        <div class="modal-footer">
           <button id="btn-reject-incoming" class="btn btn-secondary">Rechazar</button>
-          <button id="btn-accept-incoming" class="btn btn-primary">Aceptar conexión</button>
+          <button id="btn-accept-incoming" class="btn btn-primary">Aceptar</button>
         </div>
       </div>
     </div>
@@ -307,9 +230,9 @@
     <div id="viewer-overlay" class="viewer-overlay hidden">
       <div class="viewer-toolbar">
         <div class="viewer-left">
-          <span class="viewer-title" id="viewer-peer-title">Conectado a —</span>
+          <span class="viewer-title" id="viewer-peer-title">Conectado</span>
           <div class="telemetry-bar">
-            <span class="metric-pill" id="metric-rtt" title="Latencia de ida y vuelta">RTT -- ms</span>
+            <span class="metric-pill" id="metric-rtt">-- ms</span>
             <span class="metric-pill" id="metric-fps">0 FPS</span>
             <span class="metric-pill" id="metric-res">--</span>
             <span class="metric-pill" id="metric-codec">WebRTC</span>
@@ -317,16 +240,16 @@
         </div>
 
         <div class="viewer-controls">
-          <select id="viewer-remote-display" class="toolbar-select hidden" title="Cambiar pantalla remota"></select>
-          <select id="viewer-quality" class="toolbar-select" title="Perfil de latencia/calidad">
-            <option value="low-latency">Baja Latencia</option>
+          <select id="viewer-remote-display" class="toolbar-select hidden" title="Pantalla remota"></select>
+          <select id="viewer-quality" class="toolbar-select" title="Calidad">
+            <option value="low-latency">Baja latencia</option>
             <option value="balanced">Equilibrado</option>
-            <option value="sharp">Alta Nitidez</option>
+            <option value="sharp">Alta nitidez</option>
           </select>
 
           <div class="shortcut-group">
-            <button class="btn-tool" data-combo="alt-tab" title="Enviar Alt+Tab">Alt+Tab</button>
-            <button class="btn-tool" data-combo="win" title="Enviar tecla Windows">Win</button>
+            <button class="btn-tool" data-combo="alt-tab" title="Alt+Tab">Alt+Tab</button>
+            <button class="btn-tool" data-combo="win" title="Tecla Windows">Win</button>
             <button class="btn-tool" data-combo="win-d" title="Mostrar escritorio">Win+D</button>
             <button class="btn-tool" data-combo="ctrl-shift-esc" title="Administrador de tareas">Tareas</button>
           </div>
@@ -340,7 +263,7 @@
         <video id="remote-video" autoplay playsinline muted tabindex="0"></video>
         <div id="viewer-connecting-mask" class="viewer-mask">
           <div class="spinner"></div>
-          <div id="viewer-mask-text">Estableciendo enlace P2P de baja latencia...</div>
+          <div id="viewer-mask-text">Conectando...</div>
         </div>
       </div>
     </div>

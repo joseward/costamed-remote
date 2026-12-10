@@ -38,13 +38,13 @@ app.commandLine.appendSwitch("webrtc-max-cpu-consumption-percentage", "100");
 function createWindow() {
   const iconPath = path.join(__dirname, "..", "..", "assets", "icon.ico");
   mainWindow = new BrowserWindow({
-    width: 1140,
-    height: 760,
-    minWidth: 900,
-    minHeight: 620,
+    width: 960,
+    height: 620,
+    minWidth: 820,
+    minHeight: 540,
     title: "Costamed Remote",
     icon: iconPath,
-    backgroundColor: "#0b1220",
+    backgroundColor: "#f4f6f8",
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, "..", "preload", "preload.js"),
