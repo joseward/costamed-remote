@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src ws: wss: http: https:;"
+    />
+    <title>Costamed Remote</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div id="app" class="app-shell">
+      <!-- Top Header -->
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-logo" aria-hidden="true">
+            <svg viewBox="0 0 36 36" fill="none">
+              <rect width="36" height="36" rx="10" fill="url(#cmGrad)" />
+              <path d="M18 9v18M9 18h18" stroke="#ffffff" stroke-width="3.2" stroke-linecap="round" />
+              <circle cx="27" cy="9" r="3.2" fill="#34d399" stroke="#0b1220" stroke-width="1.5" />
+              <defs>
+                <linearGradient id="cmGrad" x1="0" y1="0" x2="36" y2="36" gradientUnits="userSpaceOnUse">
+                  <stop stop-color="#0ea5e9" />
+                  <stop offset="1" stop-color="#0d9488" />
+                </linearGradient>
+              </defs>
+            </svg>
+          </div>
+          <div>
+            <div class="brand-name">Costamed Remote</div>
+            <div class="brand-sub" id="device-subtitle">Escritorio remoto de baja latencia · Windows</div>
+          </div>
+        </div>
+
+        <div class="topbar-right">
+          <div class="server-pill" id="server-status-pill" title="Estado del servidor de señalización">
+            <span class="status-dot" id="server-status-dot"></span>
+            <span id="server-status-text">Conectando...</span>
+          </div>
+          <button id="btn-toggle-settings" class="btn btn-ghost" title="Configurar servidor">
+            ⚙ Servidor
+          </button>
+        </div>
+      </header>
+
+      <!-- Collapsible Server Settings Bar -->
+      <section id="server-settings-bar" class="settings-bar hidden">
+        <div class="settings-row">
+          <label for="input-server-url">Servidor de señalización (WebSocket):</label>
+          <input
+            id="input-server-url"
+            type="text"
+            placeholder="ws://192.168.1.10:9000"
+            spellcheck="false"
+          />
+          <button id="btn-save-server" class="btn btn-primary btn-sm">Guardar y reconectar</button>
+        </div>
+      </section>
+
+      <!-- Active Host Session Alert Banner -->
+      <section id="host-active-banner" class="host-banner hidden">
+        <div class="host-banner-info">
+          <span class="pulse-dot"></span>
+          <div>
+            <strong>Sesión remota activa en este equipo</strong>
+            <div id="host-peer-label" class="host-banner-sub">Conectado con —</div>
+          </div>
+        </div>
+        <button id="btn-host-disconnect" class="btn btn-danger">Finalizar sesión</button>
+      </section>
+
+      <!-- Main Dashboard -->
+      <main id="dashboard-view" class="dashboard">
+        <!-- Left Card: This PC (Host) -->
+        <section class="card">
+          <div class="card-header">
+            <div>
+              <h2>Este puesto de trabajo</h2>
+              <p class="card-desc">Comparte este ID para permitir que alguien se conecte a tu pantalla.</p>
+            </div>
+            <span class="badge">Anfitrión</span>
+          </div>
+
+          <div class="id-box">
+            <div class="id-label">Tu ID de sesión</div>
+            <div class="id-value" id="my-session-id">--- --- ---</div>
+            <div class="id-actions">
+              <button id="btn-copy-id" class="btn btn-secondary">Copiar ID</button>
+              <button id="btn-regen-id" class="btn btn-ghost">Nuevo ID</button>
+            </div>
+          </div>
+
+          <div class="pin-row">
+            <div class="pin-info">
+              <span class="field-label">PIN temporal de sesión</span>
+              <div class="pin-display">
+                <code id="my-session-pin">------</code>
+                <button id="btn-copy-pin" class="btn btn-ghost btn-xs">Copiar</button>
+                <button id="btn-regen-pin" class="btn btn-ghost btn-xs">Cambiar</button>
+              </div>
+            </div>
+            <label class="toggle-label">
+              <input type="checkbox" id="chk-auto-pin" checked />
+              <span>Acceso directo con PIN</span>
+            </label>
+          </div>
+
+          <div class="field-group">
+            <div class="field-header">
+              <label for="select-local-display" class="field-label">Pantalla a compartir</label>
+              <button id="btn-refresh-displays" class="btn btn-ghost btn-xs">Actualizar</button>
+            </div>
+            <select id="select-local-display" class="input-select"></select>
+          </div>
+
+          <div class="info-note">
+            Cada vez que abres <strong>Costamed Remote</strong> recibes un ID nuevo. La transmisión viaja directa por
+            <strong>WebRTC P2P (UDP)</strong> con aceleración por hardware para lograr la menor latencia posible.
+          </div>
+        </section>
+
+        <!-- Right Card: Connect to Remote PC (Viewer) -->
+        <section class="card card-accent">
+          <div class="card-header">
+            <div>
+              <h2>Conectar a equipo remoto</h2>
+              <p class="card-desc">Ingresa el ID de 9 dígitos del otro usuario de Costamed Remote.</p>
+            </div>
+            <span class="badge badge-accent">Cliente</span>
+          </div>
+
+          <form id="connect-form" class="connect-form">
+            <div class="field-group">
+              <label for="input-remote-id" class="field-label">ID del equipo remoto</label>
+              <input
+                id="input-remote-id"
+                class="input-id"
+                type="text"
+                inputmode="numeric"
+                maxlength="11"
+                placeholder="000 000 000"
+                autocomplete="off"
+                required
+              />
+            </div>
+
+            <div class="two-col">
+              <div class="field-group">
+                <label for="input-remote-pin" class="field-label">PIN (opcional)</label>
+                <input
+                  id="input-remote-pin"
+                  class="input-text"
+                  type="text"
+                  inputmode="numeric"
+                  maxlength="6"
+                  placeholder="Si no lo sabes, déjalo vacío"
+                  autocomplete="off"
+                />
+              </div>
+
+              <div class="field-group">
+                <label for="select-quality" class="field-label">Perfil de rendimiento</label>
+                <select id="select-quality" class="input-select">
+                  <option value="low-latency" selected>Ultra Baja Latencia (60 FPS)</option>
+                  <option value="balanced">Equilibrado (60 FPS HD)</option>
+                  <option value="sharp">Alta Nitidez (Detalle)</option>
+                </select>
+              </div>
+            </div>
+
+            <div id="connect-feedback" class="feedback hidden"></div>
+
+            <button id="btn-connect" type="submit" class="btn btn-primary btn-lg">
+              Conectar al equipo remoto
+            </button>
+          </form>
+
+          <div class="tips-box">
+            <div class="tips-title">Optimizado para baja latencia</div>
+            <ul>
+              <li>Video WebRTC acelerado por GPU (H.264 / VP8) a 60 FPS</li>
+              <li>Canal UDP dedicado para mouse sin bloqueo de paquetes</li>
+              <li>Control nativo Win32 SendInput compatible con Windows 10 y 11</li>
+            </ul>
+          </div>
+        </section>
+      </main>
+
+      <!-- Toast Notification -->
+      <div id="toast" class="toast hidden"></div>
+    </div>
+
+    <!-- Incoming Connection Request Modal -->
+    <div id="incoming-modal" class="modal-backdrop hidden">
+      <div class="modal-card">
+        <div class="modal-badge">Solicitud de acceso remoto</div>
+        <h3>Un usuario quiere conectarse a este equipo</h3>
+        <div class="modal-peer-box">
+          <div class="modal-peer-name" id="incoming-peer-name">Equipo Windows</div>
+          <div class="modal-peer-id" id="incoming-peer-id">000 000 000</div>
+        </div>
+        <p class="modal-desc">
+          Al aceptar, el usuario podrá ver tu pantalla y controlar el mouse y el teclado. Puedes cortar la sesión en
+          cualquier momento.
+        </p>
+        <div class="modal-actions">
+          <button id="btn-reject-incoming" class="btn btn-secondary">Rechazar</button>
+          <button id="btn-accept-incoming" class="btn btn-primary">Aceptar conexión</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Fullscreen Remote Session Viewer -->
+    <div id="viewer-overlay" class="viewer-overlay hidden">
+      <div class="viewer-toolbar">
+        <div class="viewer-left">
+          <span class="viewer-title" id="viewer-peer-title">Conectado a —</span>
+          <div class="telemetry-bar">
+            <span class="metric-pill" id="metric-rtt" title="Latencia de ida y vuelta">RTT -- ms</span>
+            <span class="metric-pill" id="metric-fps">0 FPS</span>
+            <span class="metric-pill" id="metric-res">--</span>
+            <span class="metric-pill" id="metric-codec">WebRTC</span>
+          </div>
+        </div>
+
+        <div class="viewer-controls">
+          <select id="viewer-remote-display" class="toolbar-select hidden" title="Cambiar pantalla remota"></select>
+          <select id="viewer-quality" class="toolbar-select" title="Perfil de latencia/calidad">
+            <option value="low-latency">Baja Latencia</option>
+            <option value="balanced">Equilibrado</option>
+            <option value="sharp">Alta Nitidez</option>
+          </select>
+
+          <div class="shortcut-group">
+            <button class="btn-tool" data-combo="alt-tab" title="Enviar Alt+Tab">Alt+Tab</button>
+            <button class="btn-tool" data-combo="win" title="Enviar tecla Windows">Win</button>
+            <button class="btn-tool" data-combo="win-d" title="Mostrar escritorio">Win+D</button>
+            <button class="btn-tool" data-combo="ctrl-shift-esc" title="Administrador de tareas">Tareas</button>
+          </div>
+
+          <button id="btn-viewer-fullscreen" class="btn-tool" title="Pantalla completa">⛶</button>
+          <button id="btn-viewer-disconnect" class="btn btn-danger btn-sm">Desconectar</button>
+        </div>
+      </div>
+
+      <div id="viewer-stage" class="viewer-stage">
+        <video id="remote-video" autoplay playsinline muted tabindex="0"></video>
+        <div id="viewer-connecting-mask" class="viewer-mask">
+          <div class="spinner"></div>
+          <div id="viewer-mask-text">Estableciendo enlace P2P de baja latencia...</div>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

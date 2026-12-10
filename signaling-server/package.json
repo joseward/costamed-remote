@@ -1,0 +1,12 @@
+{
+  "name": "costamed-remote-signaling",
+  "version": "1.0.0",
+  "description": "Servidor de señalización e IDs dinámicos para Costamed Remote",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

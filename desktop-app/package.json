@@ -1,0 +1,14 @@
+{
+  "name": "costamed-remote",
+  "productName": "Costamed Remote",
+  "version": "1.0.0",
+  "description": "Aplicación de escritorio remoto de baja latencia para Windows 10+",
+  "main": "src/main/main.js",
+  "scripts": {
+    "build:native": "powershell -ExecutionPolicy Bypass -File native/build-helper.ps1",
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "^35.0.0"
+  }
+}
