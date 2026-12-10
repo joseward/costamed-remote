@@ -165,7 +165,7 @@ ipcMain.handle("get-system-info", () => {
     release: os.release(),
     version: app.getVersion(),
     isPackaged: app.isPackaged,
-    defaultServerUrl: process.env.COSTAMED_SIGNAL_URL || "ws://localhost:9000",
+    defaultServerUrl: process.env.COSTAMED_SIGNAL_URL || "wss://costamed-remote-signaling.onrender.com",
   };
 });
 

@@ -948,10 +948,18 @@ elBtnBannerDismiss.addEventListener("click", () => {
 // ---------- Boot ----------
 async function init() {
   sysInfo = await api.getSystemInfo();
-  elDeviceSubtitle.textContent = `${sysInfo.hostname} · v${sysInfo.version || "1.0.0"}`;
+  elDeviceSubtitle.textContent = `${sysInfo.hostname} · v${sysInfo.version || "1.0.2"}`;
   elMyPin.textContent = myPin;
 
-  serverUrl = localStorage.getItem("costamed.serverUrl") || sysInfo.defaultServerUrl || "ws://localhost:9000";
+  const defaultUrl = sysInfo.defaultServerUrl || "wss://costamed-remote-signaling.onrender.com";
+  const savedUrl = localStorage.getItem("costamed.serverUrl");
+  // Automatically migrate previous local default (ws://localhost:9000) to the cloud Render server
+  if (!savedUrl || savedUrl === "ws://localhost:9000") {
+    serverUrl = defaultUrl;
+    localStorage.setItem("costamed.serverUrl", serverUrl);
+  } else {
+    serverUrl = savedUrl;
+  }
   elInputServerUrl.value = serverUrl;
 
   api.onUpdateStatus((state) => renderUpdateState(state));
