@@ -35,25 +35,8 @@
             <span class="update-dot hidden" id="update-btn-dot"></span>
             <span id="update-btn-label">Actualizaciones</span>
           </button>
-          <button id="btn-toggle-settings" class="topbar-btn" title="Configurar servidor">
-            Servidor
-          </button>
         </div>
       </header>
-
-      <!-- Collapsible Server Settings Bar -->
-      <section id="server-settings-bar" class="settings-bar hidden">
-        <div class="settings-row">
-          <label for="input-server-url">Servidor:</label>
-          <input
-            id="input-server-url"
-            type="text"
-            placeholder="wss://costamed-remote-signaling.onrender.com"
-            spellcheck="false"
-          />
-          <button id="btn-save-server" class="btn btn-primary btn-sm">Guardar</button>
-        </div>
-      </section>
 
       <!-- Minimal Update Notification Strip -->
       <section id="update-banner" class="notice-bar hidden">
@@ -106,14 +89,6 @@
               <input type="checkbox" id="chk-auto-pin" checked />
               <span>Acceso con PIN</span>
             </label>
-          </div>
-
-          <div class="field-group">
-            <div class="row-between">
-              <label for="select-local-display" class="field-label">Pantalla</label>
-              <button id="btn-refresh-displays" class="link-btn" type="button">Actualizar</button>
-            </div>
-            <select id="select-local-display" class="control-input"></select>
           </div>
         </section>
 
@@ -240,7 +215,7 @@
         </div>
 
         <div class="viewer-controls">
-          <select id="viewer-remote-display" class="toolbar-select hidden" title="Pantalla remota"></select>
+          <div id="viewer-display-bar" class="display-switcher hidden" title="Seleccionar pantalla remota"></div>
           <select id="viewer-quality" class="toolbar-select" title="Calidad">
             <option value="low-latency">Baja latencia</option>
             <option value="balanced">Equilibrado</option>

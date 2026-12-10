@@ -7,12 +7,9 @@ const api = window.costamedAPI;
 const elDeviceSubtitle = document.getElementById("device-subtitle");
 const elServerDot = document.getElementById("server-status-dot");
 const elServerText = document.getElementById("server-status-text");
-const elSettingsBar = document.getElementById("server-settings-bar");
-const elInputServerUrl = document.getElementById("input-server-url");
 const elMyId = document.getElementById("my-session-id");
 const elMyPin = document.getElementById("my-session-pin");
 const elChkAutoPin = document.getElementById("chk-auto-pin");
-const elSelectLocalDisplay = document.getElementById("select-local-display");
 
 const elConnectForm = document.getElementById("connect-form");
 const elInputRemoteId = document.getElementById("input-remote-id");
@@ -33,7 +30,7 @@ const elViewerPeerTitle = document.getElementById("viewer-peer-title");
 const elViewerMask = document.getElementById("viewer-connecting-mask");
 const elViewerMaskText = document.getElementById("viewer-mask-text");
 const elRemoteVideo = document.getElementById("remote-video");
-const elViewerRemoteDisplay = document.getElementById("viewer-remote-display");
+const elViewerDisplayBar = document.getElementById("viewer-display-bar");
 const elViewerQuality = document.getElementById("viewer-quality");
 const elMetricRtt = document.getElementById("metric-rtt");
 const elMetricFps = document.getElementById("metric-fps");
@@ -69,6 +66,7 @@ let myId = "";
 let myFormattedId = "";
 let myPin = generatePin();
 let localDisplays = [];
+let activeHostSourceId = null;
 let dynamicIceServers = null;
 let reconnectAttempts = 0;
 
@@ -134,25 +132,15 @@ function sendSignal(payload) {
   }
 }
 
-// ---------- Displays ----------
-async function refreshLocalDisplays() {
+// ---------- Displays (Automatic Detection) ----------
+async function detectLocalDisplaysAndSelectPrimary() {
   localDisplays = await api.getDisplays();
-  elSelectLocalDisplay.innerHTML = "";
-  for (const d of localDisplays) {
-    const opt = document.createElement("option");
-    opt.value = d.sourceId;
-    opt.dataset.displayId = d.displayId;
-    opt.textContent = `${d.name} (${d.width}×${d.height})`;
-    if (d.isPrimary) opt.selected = true;
-    elSelectLocalDisplay.appendChild(opt);
-  }
-  await syncSelectedCaptureSource();
-}
+  if (!localDisplays.length) return;
 
-async function syncSelectedCaptureSource() {
-  const opt = elSelectLocalDisplay.selectedOptions[0];
-  if (!opt) return;
-  await api.selectCaptureSource(opt.value, opt.dataset.displayId);
+  const current = localDisplays.find((d) => d.sourceId === activeHostSourceId);
+  const chosen = current || localDisplays.find((d) => d.isPrimary) || localDisplays[0];
+  activeHostSourceId = chosen.sourceId;
+  await api.selectCaptureSource(chosen.sourceId, chosen.displayId);
 }
 
 // ---------- Signaling WebSocket ----------
@@ -293,7 +281,7 @@ async function acceptIncomingConnection(req) {
   pendingIncoming = null;
   elIncomingModal.classList.add("hidden");
 
-  await syncSelectedCaptureSource();
+  await detectLocalDisplaysAndSelectPrimary();
 
   hostSession = new RemoteSession({
     role: "host",
@@ -307,30 +295,39 @@ async function acceptIncomingConnection(req) {
     },
     onControlMessage: async (msg) => {
       if (msg.type === "channel-open") {
-        // Send available displays to viewer
+        // Auto-detect all displays and send list to viewer (shows switcher toolbar only if > 1 screen)
         const displays = await api.getDisplays();
         localDisplays = displays;
-        const currentSource = elSelectLocalDisplay.value;
+        const active = displays.find((d) => d.sourceId === activeHostSourceId) || displays.find((d) => d.isPrimary) || displays[0];
+        if (active) activeHostSourceId = active.sourceId;
+
         hostSession?.sendReliable({
           t: "displays",
-          displays: displays.map((d) => ({
+          displays: displays.map((d, idx) => ({
             sourceId: d.sourceId,
             displayId: d.displayId,
+            index: idx + 1,
             name: d.name,
             width: d.width,
             height: d.height,
           })),
-          activeSourceId: currentSource,
+          activeSourceId: activeHostSourceId,
         });
         return;
       }
 
       if (msg.t === "switch-display" && msg.sourceId) {
-        const match = localDisplays.find((d) => d.sourceId === msg.sourceId);
+        const displays = await api.getDisplays();
+        localDisplays = displays;
+        const match = displays.find((d) => d.sourceId === msg.sourceId);
         if (match) {
-          elSelectLocalDisplay.value = match.sourceId;
+          activeHostSourceId = match.sourceId;
           await api.selectCaptureSource(match.sourceId, match.displayId);
           await hostSession?.captureAndAttachScreen(msg.preset || "low-latency");
+          hostSession?.sendReliable({
+            t: "active-display",
+            activeSourceId: activeHostSourceId,
+          });
         }
         return;
       }
@@ -428,6 +425,8 @@ async function handleConnectResponse(msg) {
     onControlMessage: (data) => {
       if (data.t === "displays" && Array.isArray(data.displays)) {
         populateRemoteDisplays(data.displays, data.activeSourceId);
+      } else if (data.t === "active-display" && data.activeSourceId) {
+        setActiveRemoteDisplayButton(data.activeSourceId);
       }
     },
     onStats: (stats) => {
@@ -442,24 +441,45 @@ function openViewerOverlay(peerId, peerName) {
   elViewerPeerTitle.textContent = `${peerName} · ${formatId(peerId)}`;
   elViewerMaskText.textContent = "Estableciendo enlace P2P de baja latencia...";
   elViewerMask.classList.remove("hidden");
-  elViewerRemoteDisplay.classList.add("hidden");
+  elViewerDisplayBar.classList.add("hidden");
+  elViewerDisplayBar.innerHTML = "";
   elViewerOverlay.classList.remove("hidden");
 }
 
+function setActiveRemoteDisplayButton(sourceId) {
+  elViewerDisplayBar.querySelectorAll(".display-btn").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.sourceId === sourceId);
+  });
+}
+
 function populateRemoteDisplays(displays, activeSourceId) {
+  elViewerDisplayBar.innerHTML = "";
+  // Only show monitor switcher toolbar when remote PC has more than 1 screen
   if (displays.length <= 1) {
-    elViewerRemoteDisplay.classList.add("hidden");
+    elViewerDisplayBar.classList.add("hidden");
     return;
   }
-  elViewerRemoteDisplay.innerHTML = "";
-  for (const d of displays) {
-    const opt = document.createElement("option");
-    opt.value = d.sourceId;
-    opt.textContent = `${d.name} (${d.width}×${d.height})`;
-    if (d.sourceId === activeSourceId) opt.selected = true;
-    elViewerRemoteDisplay.appendChild(opt);
-  }
-  elViewerRemoteDisplay.classList.remove("hidden");
+
+  displays.forEach((d, idx) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "display-btn" + (d.sourceId === activeSourceId ? " active" : "");
+    btn.dataset.sourceId = d.sourceId;
+    btn.textContent = `Pantalla ${idx + 1}`;
+    btn.title = `${d.name} (${d.width}×${d.height})`;
+    btn.addEventListener("click", () => {
+      setActiveRemoteDisplayButton(d.sourceId);
+      viewerSession?.sendReliable({
+        t: "switch-display",
+        sourceId: d.sourceId,
+        preset: elViewerQuality.value,
+      });
+      elRemoteVideo.focus();
+    });
+    elViewerDisplayBar.appendChild(btn);
+  });
+
+  elViewerDisplayBar.classList.remove("hidden");
 }
 
 function updateTelemetryHud(stats) {
@@ -594,23 +614,6 @@ window.addEventListener("blur", () => {
 });
 
 // ---------- UI Event Wiring ----------
-document.getElementById("btn-toggle-settings").addEventListener("click", () => {
-  elSettingsBar.classList.toggle("hidden");
-});
-
-document.getElementById("btn-save-server").addEventListener("click", () => {
-  const nextUrl = elInputServerUrl.value.trim();
-  if (!nextUrl.startsWith("ws://") && !nextUrl.startsWith("wss://")) {
-    showToast("La URL debe empezar con ws:// o wss://");
-    return;
-  }
-  serverUrl = nextUrl;
-  localStorage.setItem("costamed.serverUrl", serverUrl);
-  elSettingsBar.classList.add("hidden");
-  connectSignaling();
-  showToast("Servidor actualizado");
-});
-
 document.getElementById("btn-copy-id").addEventListener("click", async () => {
   if (!myFormattedId) return;
   await api.copyText(myFormattedId);
@@ -635,15 +638,6 @@ document.getElementById("btn-regen-pin").addEventListener("click", () => {
   myPin = generatePin();
   elMyPin.textContent = myPin;
   showToast("PIN actualizado");
-});
-
-document.getElementById("btn-refresh-displays").addEventListener("click", refreshLocalDisplays);
-
-elSelectLocalDisplay.addEventListener("change", async () => {
-  await syncSelectedCaptureSource();
-  if (hostSession) {
-    await hostSession.captureAndAttachScreen("low-latency");
-  }
 });
 
 elInputRemoteId.addEventListener("input", () => {
@@ -710,15 +704,6 @@ document.getElementById("btn-viewer-fullscreen").addEventListener("click", async
 
 elViewerQuality.addEventListener("change", () => {
   viewerSession?.sendReliable({ t: "set-quality", preset: elViewerQuality.value });
-  elRemoteVideo.focus();
-});
-
-elViewerRemoteDisplay.addEventListener("change", () => {
-  viewerSession?.sendReliable({
-    t: "switch-display",
-    sourceId: elViewerRemoteDisplay.value,
-    preset: elViewerQuality.value,
-  });
   elRemoteVideo.focus();
 });
 
@@ -948,25 +933,17 @@ elBtnBannerDismiss.addEventListener("click", () => {
 // ---------- Boot ----------
 async function init() {
   sysInfo = await api.getSystemInfo();
-  elDeviceSubtitle.textContent = `${sysInfo.hostname} · v${sysInfo.version || "1.0.2"}`;
+  elDeviceSubtitle.textContent = `${sysInfo.hostname} · v${sysInfo.version || "1.0.3"}`;
   elMyPin.textContent = myPin;
 
-  const defaultUrl = sysInfo.defaultServerUrl || "wss://costamed-remote-signaling.onrender.com";
-  const savedUrl = localStorage.getItem("costamed.serverUrl");
-  // Automatically migrate previous local default (ws://localhost:9000) to the cloud Render server
-  if (!savedUrl || savedUrl === "ws://localhost:9000") {
-    serverUrl = defaultUrl;
-    localStorage.setItem("costamed.serverUrl", serverUrl);
-  } else {
-    serverUrl = savedUrl;
-  }
-  elInputServerUrl.value = serverUrl;
+  // Always connect automatically to the managed Costamed Remote signaling server
+  serverUrl = sysInfo.defaultServerUrl || "wss://costamed-remote-signaling.onrender.com";
 
   api.onUpdateStatus((state) => renderUpdateState(state));
   const initialUpdate = await api.updaterGetState();
   renderUpdateState(initialUpdate);
 
-  await refreshLocalDisplays();
+  await detectLocalDisplaysAndSelectPrimary();
   connectSignaling();
 }
 
