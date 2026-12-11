@@ -12,8 +12,14 @@
   </head>
   <body>
     <div id="app" class="app-shell">
+      <!-- Multi-Session Tab Bar (visible whenever 1+ remote sessions are open) -->
+      <div id="session-tabbar" class="session-tabbar hidden">
+        <button id="tab-home-btn" class="session-tab active" type="button">Inicio</button>
+        <div id="session-tabs-list" class="session-tabs-list"></div>
+      </div>
+
       <!-- Clean Windows-style Top Bar -->
-      <header class="topbar">
+      <header id="main-topbar" class="topbar">
         <div class="brand">
           <div class="brand-mark" aria-hidden="true">
             <svg viewBox="0 0 28 28" fill="none">
@@ -62,79 +68,93 @@
       </section>
 
       <!-- Main Workspace -->
-      <main id="dashboard-view" class="dashboard">
-        <!-- Left Panel: Host -->
-        <section class="panel">
-          <div class="panel-title">Este equipo</div>
+      <main id="dashboard-view" class="dashboard-scroll">
+        <div class="dashboard">
+          <!-- Left Panel: Host -->
+          <section class="panel">
+            <div class="panel-title">Este equipo</div>
 
-          <div class="id-block">
-            <div class="row-between">
-              <div class="field-label">Tu ID de equipo</div>
-              <span id="my-id-expiry" class="id-expiry-note">Renovación semanal</span>
-            </div>
-            <div class="id-value" id="my-session-id">--- --- ---</div>
-            <div class="inline-actions">
-              <button id="btn-copy-id" class="btn btn-secondary btn-sm">Copiar ID</button>
-              <button id="btn-regen-id" class="btn btn-ghost btn-sm">Generar nuevo</button>
-            </div>
-          </div>
-
-          <div class="divider"></div>
-
-          <div class="row-between">
-            <div>
-              <div class="field-label">PIN temporal</div>
-              <div class="pin-inline">
-                <code id="my-session-pin">------</code>
-                <button id="btn-copy-pin" class="link-btn" type="button">Copiar</button>
-                <button id="btn-regen-pin" class="link-btn" type="button">Cambiar</button>
+            <div class="id-block">
+              <div class="row-between">
+                <div class="field-label">Tu ID de equipo</div>
+                <span id="my-id-expiry" class="id-expiry-note">Renovación semanal</span>
+              </div>
+              <div class="id-value" id="my-session-id">--- --- ---</div>
+              <div class="inline-actions">
+                <button id="btn-copy-id" class="btn btn-secondary btn-sm">Copiar ID</button>
+                <button id="btn-regen-id" class="btn btn-ghost btn-sm">Generar nuevo</button>
               </div>
             </div>
-            <label class="checkbox-inline">
-              <input type="checkbox" id="chk-auto-pin" checked />
-              <span>Acceso con PIN</span>
-            </label>
+
+            <div class="divider"></div>
+
+            <div class="row-between">
+              <div>
+                <div class="field-label">PIN temporal</div>
+                <div class="pin-inline">
+                  <code id="my-session-pin">------</code>
+                  <button id="btn-copy-pin" class="link-btn" type="button">Copiar</button>
+                  <button id="btn-regen-pin" class="link-btn" type="button">Cambiar</button>
+                </div>
+              </div>
+              <label class="checkbox-inline">
+                <input type="checkbox" id="chk-auto-pin" checked />
+                <span>Acceso con PIN</span>
+              </label>
+            </div>
+          </section>
+
+          <!-- Right Panel: Connect -->
+          <section class="panel">
+            <div class="panel-title">Conectar a equipo remoto</div>
+
+            <form id="connect-form" class="connect-form">
+              <div class="field-group">
+                <label for="input-remote-id" class="field-label">ID remoto</label>
+                <input
+                  id="input-remote-id"
+                  class="input-id"
+                  type="text"
+                  inputmode="numeric"
+                  maxlength="11"
+                  placeholder="000 000 000"
+                  autocomplete="off"
+                  required
+                />
+              </div>
+
+              <div class="field-group">
+                <label for="select-quality" class="field-label">Calidad</label>
+                <select id="select-quality" class="control-input">
+                  <option value="low-latency" selected>Baja latencia (60 FPS)</option>
+                  <option value="balanced">Equilibrado (HD)</option>
+                  <option value="sharp">Alta nitidez</option>
+                </select>
+              </div>
+
+              <div id="connect-feedback" class="feedback hidden"></div>
+
+              <button id="btn-connect" type="submit" class="btn btn-primary btn-connect">
+                Conectar
+              </button>
+            </form>
+          </section>
+        </div>
+
+        <!-- Recent Connections & Favorites Grid (AnyDesk style) -->
+        <section id="history-section" class="history-section hidden">
+          <div class="history-header">
+            <div class="history-tabs">
+              <button id="btn-hist-all" class="history-tab active" type="button">Recientes</button>
+              <button id="btn-hist-fav" class="history-tab" type="button">Favoritos</button>
+            </div>
+            <span id="history-count" class="muted-text"></span>
           </div>
-        </section>
-
-        <!-- Right Panel: Connect -->
-        <section class="panel">
-          <div class="panel-title">Conectar a equipo remoto</div>
-
-          <form id="connect-form" class="connect-form">
-            <div class="field-group">
-              <label for="input-remote-id" class="field-label">ID remoto</label>
-              <input
-                id="input-remote-id"
-                class="input-id"
-                type="text"
-                inputmode="numeric"
-                maxlength="11"
-                placeholder="000 000 000"
-                autocomplete="off"
-                required
-              />
-            </div>
-
-            <div class="field-group">
-              <label for="select-quality" class="field-label">Calidad</label>
-              <select id="select-quality" class="control-input">
-                <option value="low-latency" selected>Baja latencia (60 FPS)</option>
-                <option value="balanced">Equilibrado (HD)</option>
-                <option value="sharp">Alta nitidez</option>
-              </select>
-            </div>
-
-            <div id="connect-feedback" class="feedback hidden"></div>
-
-            <button id="btn-connect" type="submit" class="btn btn-primary btn-connect">
-              Conectar
-            </button>
-          </form>
+          <div id="history-grid" class="history-grid"></div>
         </section>
       </main>
 
-      <!-- Settings View (Clean Sidebar Layout inspired by native desktop apps) -->
+      <!-- Settings View -->
       <section id="settings-view" class="settings-view hidden">
         <aside class="settings-sidebar">
           <div class="settings-sidebar-header">
@@ -185,7 +205,6 @@
           <div id="tab-security" class="settings-pane">
             <h2 class="settings-pane-title">Seguridad</h2>
 
-            <!-- Acceso interactivo -->
             <div class="settings-card">
               <h3>Acceso interactivo</h3>
               <div class="settings-options">
@@ -204,7 +223,6 @@
               </div>
             </div>
 
-            <!-- Acceso no vigilado -->
             <div class="settings-card">
               <h3>Acceso no vigilado</h3>
               <label class="checkbox-line">
@@ -249,7 +267,6 @@
               </div>
             </div>
 
-            <!-- Permisos de sesión entrante -->
             <div class="settings-card">
               <h3>Permisos de sesión entrante</h3>
               <div class="settings-options">
@@ -262,6 +279,22 @@
                   <span>Permitir atajos del sistema (Alt+Tab, tecla Windows, Admin. de tareas)</span>
                 </label>
                 <label class="checkbox-line">
+                  <input type="checkbox" id="sec-allow-clipboard" checked />
+                  <span>Permitir sincronizar el portapapeles (Ctrl+C / Ctrl+V)</span>
+                </label>
+                <label class="checkbox-line">
+                  <input type="checkbox" id="sec-allow-files" checked />
+                  <span>Permitir transferencia de archivos P2P</span>
+                </label>
+                <label class="checkbox-line">
+                  <input type="checkbox" id="sec-allow-whiteboard" checked />
+                  <span>Permitir dibujar indicaciones en pantalla (pizarra)</span>
+                </label>
+                <label class="checkbox-line">
+                  <input type="checkbox" id="sec-allow-block-local" checked />
+                  <span>Permitir bloquear mi teclado y ratón físico durante soporte (Esc × 3 desbloquea)</span>
+                </label>
+                <label class="checkbox-line">
                   <input type="checkbox" id="sec-lock-on-disconnect" />
                   <span>Bloquear mi sesión de Windows al finalizar la conexión remota</span>
                 </label>
@@ -272,7 +305,6 @@
               </div>
             </div>
 
-            <!-- Restricción de acceso -->
             <div class="settings-card">
               <h3>Restricción de acceso</h3>
               <label class="checkbox-line">
@@ -293,13 +325,12 @@
                 </div>
                 <ul id="sec-whitelist-list" class="whitelist-list"></ul>
                 <p class="helper-hint">
-                  Se admiten comodines como <code>*</code> y <code>?</code> (ejemplo: <code>PLY*</code> o
+                  Se admiten comodines como <code>*</code> y <code>?</code> (ejemplo: <code>Ing.*</code> o
                   <code>CZM1077</code>).
                 </p>
               </div>
             </div>
 
-            <!-- Desconexión automática -->
             <div class="settings-card">
               <h3>Desconexión automática</h3>
               <label class="checkbox-line">
@@ -318,7 +349,6 @@
           <div id="tab-privacy" class="settings-pane hidden">
             <h2 class="settings-pane-title">Privacidad</h2>
 
-            <!-- Nombre de usuario -->
             <div class="settings-card">
               <h3>Nombre de usuario</h3>
               <div class="settings-options">
@@ -354,7 +384,6 @@
               </div>
             </div>
 
-            <!-- Imagen de usuario -->
             <div class="settings-card">
               <h3>Imagen de usuario</h3>
               <div class="avatar-settings-grid">
@@ -392,7 +421,6 @@
               <button id="btn-audio-refresh-devices" class="link-btn" type="button">Actualizar dispositivos</button>
             </div>
 
-            <!-- Transmisión (este equipo -> usuario remoto) -->
             <div class="settings-card">
               <h3>Transmisión</h3>
               <div class="settings-options">
@@ -414,7 +442,6 @@
               </div>
             </div>
 
-            <!-- Reproducción (usuario remoto -> este equipo) -->
             <div class="settings-card">
               <h3>Reproducción</h3>
               <div class="settings-options">
@@ -461,10 +488,30 @@
             </div>
 
             <div class="settings-card">
+              <h3>Soporte de Administrador (UAC y Ctrl+Alt+Supr)</h3>
+              <div class="row-between">
+                <div>
+                  <strong id="gen-elevation-status">Usuario estándar</strong>
+                  <div class="muted-text">
+                    Permite controlar ventanas de Administrador (UAC) y enviar Ctrl+Alt+Supr al equipo remoto.
+                  </div>
+                </div>
+                <div class="inline-actions">
+                  <button id="btn-gen-restart-admin" class="btn btn-secondary btn-sm" type="button">
+                    Reiniciar como Admin
+                  </button>
+                  <button id="btn-gen-toggle-service" class="btn btn-secondary btn-sm" type="button">
+                    Instalar servicio elevado
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="settings-card">
               <h3>Actualizaciones y versión</h3>
               <div class="row-between">
                 <div>
-                  <strong id="gen-app-version">Costamed Remote v1.0.4</strong>
+                  <strong id="gen-app-version">Costamed Remote v1.0.5</strong>
                   <div id="upd-status-text" class="muted-text">Tienes la versión más reciente.</div>
                 </div>
                 <button id="btn-upd-primary" class="btn btn-secondary btn-sm" type="button">
@@ -482,8 +529,133 @@
         </div>
       </section>
 
+      <!-- Active Remote Session View (shares top Tab Bar for multi-session tabs!) -->
+      <section id="viewer-overlay" class="viewer-shell hidden">
+        <div class="viewer-toolbar">
+          <div class="viewer-left">
+            <span class="viewer-title" id="viewer-peer-title">Conectado</span>
+            <div class="telemetry-bar">
+              <span class="metric-pill" id="metric-rtt">-- ms</span>
+              <span class="metric-pill" id="metric-fps">0 FPS</span>
+              <span class="metric-pill" id="metric-res">--</span>
+              <span class="metric-pill" id="metric-codec">WebRTC</span>
+            </div>
+          </div>
+
+          <div class="viewer-controls">
+            <div id="viewer-display-bar" class="display-switcher hidden" title="Seleccionar pantalla remota"></div>
+            <select id="viewer-quality" class="toolbar-select" title="Calidad">
+              <option value="low-latency">Baja latencia</option>
+              <option value="balanced">Equilibrado</option>
+              <option value="sharp">Alta nitidez</option>
+            </select>
+
+            <div class="shortcut-group">
+              <button class="btn-tool" data-combo="alt-tab" title="Alt+Tab">Alt+Tab</button>
+              <button class="btn-tool" data-combo="win" title="Tecla Windows">Win</button>
+              <button class="btn-tool" data-combo="ctrl-alt-del" title="Ctrl+Alt+Supr (requiere Admin)">CAD</button>
+              <button class="btn-tool" data-combo="ctrl-shift-esc" title="Administrador de tareas">Tareas</button>
+            </div>
+
+            <button id="btn-viewer-kb-lock" class="btn-tool active" title="Atajos de Windows dirigidos al equipo remoto">
+              ⌨
+            </button>
+            <button id="btn-viewer-lock-remote" class="btn-tool" title="Bloquear teclado y ratón físico del usuario remoto">
+              🔒
+            </button>
+            <button id="btn-viewer-whiteboard" class="btn-tool" title="Pizarra: dibujar en la pantalla remota">
+              ✏
+            </button>
+            <button id="btn-viewer-files" class="btn-tool" title="Enviar y recibir archivos P2P">
+              📁
+            </button>
+            <button id="btn-viewer-chat" class="btn-tool" title="Chat de sesión">
+              💬<span id="viewer-chat-badge" class="tool-badge hidden">0</span>
+            </button>
+            <button id="btn-viewer-record" class="btn-tool" title="Grabar sesión localmente (.webm)">
+              ⏺
+            </button>
+            <button id="btn-viewer-mute" class="btn-tool" title="Silenciar / Activar sonido remoto">🔊</button>
+            <button id="btn-viewer-fullscreen" class="btn-tool" title="Pantalla completa">⛶</button>
+            <button id="btn-viewer-disconnect" class="btn btn-danger btn-sm">Desconectar</button>
+          </div>
+        </div>
+
+        <!-- Whiteboard Floating Controls (only visible in Draw Mode) -->
+        <div id="wb-toolbar" class="wb-toolbar hidden">
+          <span>Pizarra activa:</span>
+          <button class="wb-color active" data-color="#ef4444" style="background:#ef4444" title="Rojo"></button>
+          <button class="wb-color" data-color="#0b6bcb" style="background:#0b6bcb" title="Azul"></button>
+          <button class="wb-color" data-color="#eab308" style="background:#eab308" title="Amarillo"></button>
+          <button class="wb-color" data-color="#22c55e" style="background:#22c55e" title="Verde"></button>
+          <button id="btn-wb-clear" class="btn-tool" type="button">Limpiar</button>
+          <button id="btn-wb-exit" class="btn-tool" type="button">Salir de pizarra</button>
+        </div>
+
+        <div class="viewer-workspace">
+          <div id="viewer-stage" class="viewer-stage">
+            <video id="remote-video" autoplay playsinline tabindex="0"></video>
+            <canvas id="viewer-wb-canvas" class="viewer-wb-canvas hidden"></canvas>
+            <div id="viewer-drop-mask" class="viewer-drop-mask hidden">
+              <div>Suelta aquí para enviar archivos al equipo remoto</div>
+            </div>
+            <div id="viewer-connecting-mask" class="viewer-mask">
+              <div class="spinner"></div>
+              <div id="viewer-mask-text">Conectando...</div>
+            </div>
+          </div>
+
+          <!-- Side Drawer: Chat -->
+          <aside id="viewer-chat-drawer" class="side-drawer hidden">
+            <div class="drawer-header">
+              <strong>Chat de sesión</strong>
+              <button id="btn-close-chat-drawer" class="icon-close" type="button">×</button>
+            </div>
+            <div id="viewer-chat-log" class="drawer-chat-log"></div>
+            <form id="viewer-chat-form" class="drawer-chat-form">
+              <input id="viewer-chat-input" class="control-input" type="text" placeholder="Escribe un mensaje..." autocomplete="off" />
+              <button type="submit" class="btn btn-primary btn-sm">Enviar</button>
+            </form>
+          </aside>
+
+          <!-- Side Drawer: P2P File Transfer -->
+          <aside id="viewer-files-drawer" class="side-drawer hidden">
+            <div class="drawer-header">
+              <strong>Archivos P2P</strong>
+              <button id="btn-close-files-drawer" class="icon-close" type="button">×</button>
+            </div>
+            <div class="drawer-files-body">
+              <div class="drawer-files-actions">
+                <button id="btn-files-send" class="btn btn-primary btn-sm" type="button">Enviar archivo...</button>
+                <button id="btn-files-open-dir" class="btn btn-secondary btn-sm" type="button">Abrir carpeta</button>
+              </div>
+              <p class="muted-text">También puedes arrastrar y soltar archivos sobre la pantalla remota.</p>
+              <div id="viewer-files-list" class="files-transfer-list"></div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
       <!-- Toast -->
       <div id="toast" class="toast hidden"></div>
+    </div>
+
+    <!-- Rename Favorite/Recent Alias Modal -->
+    <div id="alias-modal" class="modal-backdrop hidden">
+      <form id="alias-modal-form" class="modal-dialog modal-pin">
+        <div class="modal-top">
+          <h3>Renombrar equipo</h3>
+          <button id="btn-close-alias-modal" type="button" class="icon-close">×</button>
+        </div>
+        <div class="field-group">
+          <label for="input-alias-name" class="field-label" id="alias-modal-sub">Alias para el equipo</label>
+          <input id="input-alias-name" class="control-input" type="text" maxlength="48" placeholder="Ej. Recepción Playa" />
+        </div>
+        <div class="modal-footer">
+          <button id="btn-alias-cancel" type="button" class="btn btn-secondary">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Guardar</button>
+        </div>
+      </form>
     </div>
 
     <!-- On-demand Remote PIN Prompt Modal -->
@@ -543,52 +715,6 @@
         <div class="modal-footer">
           <button id="btn-reject-incoming" class="btn btn-secondary">Rechazar</button>
           <button id="btn-accept-incoming" class="btn btn-primary">Aceptar</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- Fullscreen Remote Session Viewer -->
-    <div id="viewer-overlay" class="viewer-overlay hidden">
-      <div class="viewer-toolbar">
-        <div class="viewer-left">
-          <span class="viewer-title" id="viewer-peer-title">Conectado</span>
-          <div class="telemetry-bar">
-            <span class="metric-pill" id="metric-rtt">-- ms</span>
-            <span class="metric-pill" id="metric-fps">0 FPS</span>
-            <span class="metric-pill" id="metric-res">--</span>
-            <span class="metric-pill" id="metric-codec">WebRTC</span>
-          </div>
-        </div>
-
-        <div class="viewer-controls">
-          <div id="viewer-display-bar" class="display-switcher hidden" title="Seleccionar pantalla remota"></div>
-          <select id="viewer-quality" class="toolbar-select" title="Calidad">
-            <option value="low-latency">Baja latencia</option>
-            <option value="balanced">Equilibrado</option>
-            <option value="sharp">Alta nitidez</option>
-          </select>
-
-          <div class="shortcut-group">
-            <button class="btn-tool" data-combo="alt-tab" title="Alt+Tab">Alt+Tab</button>
-            <button class="btn-tool" data-combo="win" title="Tecla Windows">Win</button>
-            <button class="btn-tool" data-combo="win-d" title="Mostrar escritorio">Win+D</button>
-            <button class="btn-tool" data-combo="ctrl-shift-esc" title="Administrador de tareas">Tareas</button>
-          </div>
-
-          <button id="btn-viewer-kb-lock" class="btn-tool active" title="Capturar atajos de Windows (Win+R, Alt+Tab) solo en el equipo remoto">
-            ⌨ Atajos
-          </button>
-          <button id="btn-viewer-mute" class="btn-tool" title="Silenciar / Activar sonido remoto">🔊</button>
-          <button id="btn-viewer-fullscreen" class="btn-tool" title="Pantalla completa">⛶</button>
-          <button id="btn-viewer-disconnect" class="btn btn-danger btn-sm">Desconectar</button>
-        </div>
-      </div>
-
-      <div id="viewer-stage" class="viewer-stage">
-        <video id="remote-video" autoplay playsinline tabindex="0"></video>
-        <div id="viewer-connecting-mask" class="viewer-mask">
-          <div class="spinner"></div>
-          <div id="viewer-mask-text">Conectando...</div>
         </div>
       </div>
     </div>

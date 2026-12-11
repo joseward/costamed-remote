@@ -15,6 +15,10 @@ const DEFAULT_SETTINGS = {
   // Permisos de sesión entrante
   allowInputControl: true,
   allowSystemShortcuts: true,
+  allowClipboardSync: true,
+  allowFileTransfer: true,
+  allowBlockLocalInput: true,
+  allowWhiteboard: true,
   lockWindowsOnDisconnect: false,
   regenerateIdOnDisconnect: false,
 
@@ -94,6 +98,10 @@ class SecurityManager {
       hasUnattendedPassword: Boolean(this.settings.unattendedPasswordHash),
       allowInputControl: this.settings.allowInputControl,
       allowSystemShortcuts: this.settings.allowSystemShortcuts,
+      allowClipboardSync: this.settings.allowClipboardSync,
+      allowFileTransfer: this.settings.allowFileTransfer,
+      allowBlockLocalInput: this.settings.allowBlockLocalInput,
+      allowWhiteboard: this.settings.allowWhiteboard,
       lockWindowsOnDisconnect: this.settings.lockWindowsOnDisconnect,
       regenerateIdOnDisconnect: this.settings.regenerateIdOnDisconnect,
       whitelistEnabled: this.settings.whitelistEnabled,
@@ -116,6 +124,18 @@ class SecurityManager {
     }
     if (typeof patch.allowSystemShortcuts === "boolean") {
       this.settings.allowSystemShortcuts = patch.allowSystemShortcuts;
+    }
+    if (typeof patch.allowClipboardSync === "boolean") {
+      this.settings.allowClipboardSync = patch.allowClipboardSync;
+    }
+    if (typeof patch.allowFileTransfer === "boolean") {
+      this.settings.allowFileTransfer = patch.allowFileTransfer;
+    }
+    if (typeof patch.allowBlockLocalInput === "boolean") {
+      this.settings.allowBlockLocalInput = patch.allowBlockLocalInput;
+    }
+    if (typeof patch.allowWhiteboard === "boolean") {
+      this.settings.allowWhiteboard = patch.allowWhiteboard;
     }
     if (typeof patch.lockWindowsOnDisconnect === "boolean") {
       this.settings.lockWindowsOnDisconnect = patch.lockWindowsOnDisconnect;

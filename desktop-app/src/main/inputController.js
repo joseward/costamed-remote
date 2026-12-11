@@ -9,6 +9,7 @@ class InputController {
     this.ready = false;
     this.stdoutBuffer = "";
     this.onHookKey = null;
+    this.onLockEscaped = null;
     this.helperPath = app.isPackaged
       ? path.join(process.resourcesPath, "native", "InputHelper.exe")
       : path.join(__dirname, "..", "..", "native", "InputHelper.exe");
@@ -36,6 +37,10 @@ class InputController {
         if (!line) continue;
         if (line === "READY") {
           this.ready = true;
+          continue;
+        }
+        if (line === "LOCK_ESCAPED") {
+          this.onLockEscaped?.();
           continue;
         }
         if (line.startsWith("HK ")) {
@@ -66,6 +71,14 @@ class InputController {
 
   setKeyboardHook(enabled) {
     this.sendRaw(enabled ? "HOOK_ON" : "HOOK_OFF");
+  }
+
+  setLocalInputLock(enabled) {
+    this.sendRaw(enabled ? "LOCK_ON" : "LOCK_OFF");
+  }
+
+  sendCtrlAltDel() {
+    this.sendRaw("SAS");
   }
 
   sendRaw(cmd) {
@@ -162,6 +175,10 @@ class InputController {
   }
 
   executeCombo(name) {
+    if (name === "ctrl-alt-del") {
+      this.sendCtrlAltDel();
+      return;
+    }
     // Common Windows shortcuts
     const combos = {
       "alt-tab": [

@@ -1,10 +1,27 @@
-const { app, BrowserWindow, Menu, Tray, desktopCapturer, ipcMain, nativeImage, screen, session, clipboard } = require("electron");
+const {
+  app,
+  BrowserWindow,
+  Menu,
+  Tray,
+  desktopCapturer,
+  dialog,
+  ipcMain,
+  nativeImage,
+  screen,
+  session,
+  shell,
+  clipboard,
+} = require("electron");
+const { execFile } = require("child_process");
+const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { InputController } = require("./inputController");
 const { UpdateManager } = require("./updateManager");
 const { SecurityManager } = require("./securityManager");
 const { ProfileManager } = require("./profileManager");
+const { HistoryManager } = require("./historyManager");
+const { HostOverlayManager } = require("./hostOverlayManager");
 
 let mainWindow = null;
 let tray = null;
@@ -12,25 +29,19 @@ let isQuitting = false;
 let currentSessionId = "";
 
 const inputController = new InputController();
+const hostOverlay = new HostOverlayManager();
 let updateManager = null;
 let securityManager = null;
 let profileManager = null;
+let historyManager = null;
+
 let selectedCaptureSourceId = null;
 let selectedCaptureDisplayId = null;
 let audioLoopbackEnabled = true;
 let viewerHookRequested = false;
 
-function syncKeyboardHookState() {
-  const shouldEnable = Boolean(
-    viewerHookRequested &&
-      mainWindow &&
-      !mainWindow.isDestroyed() &&
-      mainWindow.isFocused() &&
-      mainWindow.isVisible() &&
-      !mainWindow.isMinimized()
-  );
-  inputController.setKeyboardHook(shouldEnable);
-}
+// Active file write streams keyed by transferId
+const activeIncomingFiles = new Map();
 
 const startedHidden = process.argv.includes("--hidden");
 
@@ -52,6 +63,43 @@ app.commandLine.appendSwitch("webrtc-max-cpu-consumption-percentage", "100");
 
 function getIconPath(ext = "ico") {
   return path.join(__dirname, "..", "..", "assets", `icon.${ext}`);
+}
+
+function getDownloadsDir() {
+  const dir = path.join(app.getPath("downloads"), "Costamed Remote");
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function getRecordingsDir() {
+  const dir = path.join(app.getPath("videos"), "Costamed Remote");
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function getUniqueFilePath(dir, rawName) {
+  const safeBase = path.basename(String(rawName || "archivo")).replace(/[<>:"/\\|?*\x00-\x1f]/g, "_") || "archivo";
+  const ext = path.extname(safeBase);
+  const stem = path.basename(safeBase, ext);
+  let candidate = path.join(dir, safeBase);
+  let counter = 1;
+  while (fs.existsSync(candidate)) {
+    candidate = path.join(dir, `${stem} (${counter})${ext}`);
+    counter += 1;
+  }
+  return candidate;
+}
+
+function syncKeyboardHookState() {
+  const shouldEnable = Boolean(
+    viewerHookRequested &&
+      mainWindow &&
+      !mainWindow.isDestroyed() &&
+      mainWindow.isFocused() &&
+      mainWindow.isVisible() &&
+      !mainWindow.isMinimized()
+  );
+  inputController.setKeyboardHook(shouldEnable);
 }
 
 function getAutoStartEnabled() {
@@ -86,7 +134,6 @@ function setAutoStartEnabled(enabled) {
 
 function ensureDefaultAutoStart() {
   if (!app.isPackaged) return;
-  const fs = require("fs");
   const markerPath = path.join(app.getPath("userData"), "autostart-initialized.json");
   if (!fs.existsSync(markerPath)) {
     setAutoStartEnabled(true);
@@ -96,6 +143,24 @@ function ensureDefaultAutoStart() {
       // ignore
     }
   }
+}
+
+function checkIsAdmin() {
+  return new Promise((resolve) => {
+    if (process.platform !== "win32") return resolve(false);
+    execFile("net", ["session"], { windowsHide: true }, (err) => {
+      resolve(!err);
+    });
+  });
+}
+
+function checkElevatedTaskInstalled() {
+  return new Promise((resolve) => {
+    if (process.platform !== "win32") return resolve(false);
+    execFile("schtasks", ["/Query", "/TN", "CostamedRemoteElevated"], { windowsHide: true }, (err) => {
+      resolve(!err);
+    });
+  });
 }
 
 function showAndFocusWindow() {
@@ -171,10 +236,10 @@ function createTray() {
 function createWindow(hideInitially = false) {
   const iconPath = getIconPath("ico");
   mainWindow = new BrowserWindow({
-    width: 960,
-    height: 600,
-    minWidth: 820,
-    minHeight: 520,
+    width: 1020,
+    height: 680,
+    minWidth: 840,
+    minHeight: 560,
     show: !hideInitially,
     title: "Costamed Remote",
     icon: iconPath,
@@ -242,9 +307,17 @@ app.whenReady().then(() => {
   ensureDefaultAutoStart();
   securityManager = new SecurityManager();
   profileManager = new ProfileManager();
+  historyManager = new HistoryManager();
+
   inputController.onHookKey = (evt) => {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send("hook-key", evt);
+    }
+  };
+  inputController.onLockEscaped = () => {
+    hostOverlay.updateHudLockState(false);
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("host-lock-escaped");
     }
   };
   inputController.start();
@@ -289,9 +362,10 @@ app.whenReady().then(() => {
       }
     },
     onBeforeQuitForUpdate: () => {
-      // Allow real app exit without destroying mainWindow prematurely (so quitAndInstall controls shutdown + relaunch)
       isQuitting = true;
       updateManager?.stopScheduler();
+      hostOverlay.closeAll();
+      inputController.setLocalInputLock(false);
       inputController.stop();
       if (tray && !tray.isDestroyed()) {
         tray.destroy();
@@ -318,16 +392,23 @@ app.on("window-all-closed", () => {
 app.on("before-quit", () => {
   isQuitting = true;
   updateManager?.stopScheduler();
+  hostOverlay.closeAll();
+  inputController.setLocalInputLock(false);
   inputController.stop();
+  for (const st of activeIncomingFiles.values()) {
+    try { st.stream.end(); } catch {}
+  }
+  activeIncomingFiles.clear();
   if (tray && !tray.isDestroyed()) {
     tray.destroy();
     tray = null;
   }
 });
 
-// IPC Handlers
-ipcMain.handle("get-system-info", () => {
+// ---------- Core IPC Handlers ----------
+ipcMain.handle("get-system-info", async () => {
   const userInfo = os.userInfo();
+  const [isAdmin, elevatedServiceInstalled] = await Promise.all([checkIsAdmin(), checkElevatedTaskInstalled()]);
   return {
     hostname: os.hostname(),
     username: userInfo.username || "Usuario",
@@ -336,6 +417,8 @@ ipcMain.handle("get-system-info", () => {
     version: app.getVersion(),
     isPackaged: app.isPackaged,
     autoStart: getAutoStartEnabled(),
+    isAdmin,
+    elevatedServiceInstalled,
     defaultServerUrl: process.env.COSTAMED_SIGNAL_URL || "wss://costamed-remote-signaling.onrender.com",
   };
 });
@@ -358,6 +441,25 @@ ipcMain.handle("set-audio-loopback", (_event, enabled) => {
 ipcMain.handle("copy-text", (_event, text) => {
   clipboard.writeText(String(text || ""));
   return true;
+});
+
+ipcMain.handle("clipboard-read-text", () => {
+  try {
+    return clipboard.readText() || "";
+  } catch {
+    return "";
+  }
+});
+
+ipcMain.handle("clipboard-write-text", (_event, text) => {
+  try {
+    if (typeof text === "string") {
+      clipboard.writeText(text);
+    }
+    return true;
+  } catch {
+    return false;
+  }
 });
 
 ipcMain.handle("toggle-fullscreen", () => {
@@ -396,7 +498,181 @@ ipcMain.handle("set-auto-start", (_event, enabled) => {
   return getAutoStartEnabled();
 });
 
-// Security Settings IPC
+// ---------- Host Floating HUD & Whiteboard IPC ----------
+ipcMain.handle("host-hud-show", (_event, payload) => {
+  hostOverlay.showHud(payload || {});
+  return true;
+});
+
+ipcMain.handle("host-hud-chat-incoming", (_event, msg) => {
+  hostOverlay.sendHudChatMessage(msg);
+  return true;
+});
+
+ipcMain.handle("host-hud-close", () => {
+  inputController.setLocalInputLock(false);
+  hostOverlay.closeAll();
+  return true;
+});
+
+ipcMain.handle("host-set-local-lock", (_event, locked) => {
+  if (securityManager && !securityManager.getPublicSettings().allowBlockLocalInput) {
+    return false;
+  }
+  const next = Boolean(locked);
+  inputController.setLocalInputLock(next);
+  hostOverlay.updateHudLockState(next);
+  return next;
+});
+
+ipcMain.on("host-whiteboard-cmd", (_event, cmd) => {
+  if (securityManager && !securityManager.getPublicSettings().allowWhiteboard) return;
+  hostOverlay.handleWhiteboardCommand(cmd, selectedCaptureDisplayId);
+});
+
+ipcMain.on("hud-toggle-chat", (_event, expanded) => {
+  hostOverlay.setHudChatExpanded(Boolean(expanded));
+});
+
+ipcMain.on("hud-send-chat", (_event, text) => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send("host-hud-chat-outgoing", String(text || ""));
+  }
+});
+
+ipcMain.on("hud-disconnect", () => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send("host-hud-disconnect");
+  }
+});
+
+ipcMain.on("hud-open-main", () => {
+  showAndFocusWindow();
+});
+
+// ---------- History & Favorites IPC ----------
+ipcMain.handle("history-list", () => historyManager?.list() || []);
+ipcMain.handle("history-record", (_event, entry) => historyManager?.recordConnection(entry) || []);
+ipcMain.handle("history-toggle-fav", (_event, id) => historyManager?.toggleFavorite(id) || []);
+ipcMain.handle("history-set-alias", (_event, { id, alias }) => historyManager?.setAlias(id, alias) || []);
+ipcMain.handle("history-remove", (_event, id) => historyManager?.remove(id) || []);
+
+// ---------- File Transfer & Local Recording IPC ----------
+ipcMain.handle("files-pick-to-send", async () => {
+  const res = await dialog.showOpenDialog(mainWindow || undefined, {
+    title: "Seleccionar archivos para enviar",
+    properties: ["openFile", "multiSelections"],
+  });
+  if (res.canceled || !res.filePaths.length) return [];
+  return res.filePaths
+    .map((fp) => {
+      try {
+        const st = fs.statSync(fp);
+        if (!st.isFile()) return null;
+        return { name: path.basename(fp), size: st.size, path: fp };
+      } catch {
+        return null;
+      }
+    })
+    .filter(Boolean);
+});
+
+ipcMain.handle("files-read-chunk", async (_event, { filePath, offset, length }) => {
+  const fd = fs.openSync(filePath, "r");
+  try {
+    const buf = Buffer.alloc(length);
+    const bytesRead = fs.readSync(fd, buf, 0, length, offset);
+    return buf.subarray(0, bytesRead);
+  } finally {
+    fs.closeSync(fd);
+  }
+});
+
+ipcMain.handle("files-begin-receive", (_event, { transferId, fileName, totalSize }) => {
+  const dir = getDownloadsDir();
+  const destPath = getUniqueFilePath(dir, fileName);
+  const stream = fs.createWriteStream(destPath);
+  activeIncomingFiles.set(transferId, { stream, destPath, fileName: path.basename(destPath), totalSize });
+  return { destPath, fileName: path.basename(destPath) };
+});
+
+ipcMain.handle("files-write-chunk", (_event, { transferId, data }) => {
+  const entry = activeIncomingFiles.get(transferId);
+  if (!entry) return false;
+  entry.stream.write(Buffer.from(data));
+  return true;
+});
+
+ipcMain.handle("files-finish-receive", (_event, { transferId, aborted }) => {
+  const entry = activeIncomingFiles.get(transferId);
+  if (!entry) return null;
+  activeIncomingFiles.delete(transferId);
+  return new Promise((resolve) => {
+    entry.stream.end(() => {
+      if (aborted) {
+        try { fs.unlinkSync(entry.destPath); } catch {}
+        resolve(null);
+      } else {
+        resolve({ destPath: entry.destPath, fileName: entry.fileName });
+      }
+    });
+  });
+});
+
+ipcMain.handle("files-open-folder", (_event, kind) => {
+  const dir = kind === "recordings" ? getRecordingsDir() : getDownloadsDir();
+  shell.openPath(dir);
+  return dir;
+});
+
+ipcMain.handle("recording-save", async (_event, { data, peerName }) => {
+  const dir = getRecordingsDir();
+  const now = new Date();
+  const stamp = now.toISOString().replace(/[:.]/g, "-").slice(0, 19);
+  const safePeer = String(peerName || "sesion").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 24);
+  const fileName = `Costamed-${safePeer}-${stamp}.webm`;
+  const destPath = path.join(dir, fileName);
+  fs.writeFileSync(destPath, Buffer.from(data));
+  return { destPath, fileName, dir };
+});
+
+// ---------- Elevation / UAC Service IPC ----------
+ipcMain.handle("elevation-restart-as-admin", () => {
+  if (process.platform !== "win32") return false;
+  const exe = process.execPath;
+  const args = app.isPackaged ? "" : ` "${path.join(__dirname, "..", "..")}"`;
+  const psCmd = args
+    ? `Start-Process -FilePath '${exe.replace(/'/g, "''")}' -ArgumentList '${args.trim().replace(/'/g, "''")}' -Verb RunAs`
+    : `Start-Process -FilePath '${exe.replace(/'/g, "''")}' -Verb RunAs`;
+
+  execFile("powershell.exe", ["-NoProfile", "-Command", psCmd], { windowsHide: true }, (err) => {
+    if (!err) {
+      isQuitting = true;
+      app.quit();
+    }
+  });
+  return true;
+});
+
+ipcMain.handle("elevation-toggle-service", async (_event, install) => {
+  if (process.platform !== "win32") return { ok: false, installed: false };
+  const scriptPath = app.isPackaged
+    ? path.join(process.resourcesPath, "scripts", "install-elevated-service.ps1")
+    : path.join(__dirname, "..", "..", "scripts", "install-elevated-service.ps1");
+
+  const action = install ? "install" : "uninstall";
+  const argList = `-ExecutionPolicy Bypass -File "${scriptPath}" -Action ${action} -ExePath "${process.execPath}"`;
+  const psCmd = `Start-Process powershell.exe -ArgumentList '${argList.replace(/'/g, "''")}' -Verb RunAs -Wait`;
+
+  return new Promise((resolve) => {
+    execFile("powershell.exe", ["-NoProfile", "-Command", psCmd], { windowsHide: true }, async (err) => {
+      const installed = await checkElevatedTaskInstalled();
+      resolve({ ok: !err, installed });
+    });
+  });
+});
+
+// ---------- Security Settings IPC ----------
 ipcMain.handle("security-get", () => securityManager?.getPublicSettings());
 ipcMain.handle("security-update", (_event, patch) => securityManager?.updateSettings(patch));
 ipcMain.handle("security-set-password", (_event, password) => securityManager?.setUnattendedPassword(password));
@@ -410,7 +686,6 @@ ipcMain.handle("security-evaluate-incoming", (_event, { fromId, fromName, pin, m
   if (!securityManager) return { action: "prompt" };
   const cfg = securityManager.getPublicSettings();
 
-  // 1. Whitelist restriction
   if (!securityManager.isPeerAllowedByWhitelist(fromId, fromName)) {
     return {
       action: "reject",
@@ -418,7 +693,6 @@ ipcMain.handle("security-evaluate-incoming", (_event, { fromId, fromName, pin, m
     };
   }
 
-  // 2. Rate limit protection against brute force
   const rl = securityManager.checkRateLimit(fromId);
   if (rl.blocked) {
     return {
@@ -427,14 +701,12 @@ ipcMain.handle("security-evaluate-incoming", (_event, { fromId, fromName, pin, m
     };
   }
 
-  // 3. Check if caller supplied a secret (temporary PIN or unattended password)
   const supplied = String(pin || "").trim();
   const hasUnattended = Boolean(cfg.unattendedEnabled && cfg.hasUnattendedPassword);
   const isWindowVisible = Boolean(mainWindow && mainWindow.isVisible() && !mainWindow.isMinimized());
   const interactiveAllowed =
     cfg.interactiveAccess === "always" || (cfg.interactiveAccess === "visible-only" && isWindowVisible);
 
-  // Temporary PIN is only accepted when interactive access is allowed; unattended password ALWAYS works
   const tempPinAllowedNow = Boolean(tempPinEnabled) && interactiveAllowed;
 
   if (supplied && !manualApprovalRequested) {
@@ -455,7 +727,6 @@ ipcMain.handle("security-evaluate-incoming", (_event, { fromId, fromName, pin, m
     };
   }
 
-  // 4. Interactive access policy when no valid credential was supplied
   if (!manualApprovalRequested && (tempPinAllowedNow || hasUnattended)) {
     return {
       action: "pin-required",
@@ -482,14 +753,14 @@ ipcMain.handle("security-evaluate-incoming", (_event, { fromId, fromName, pin, m
   return { action: "prompt" };
 });
 
-// Profile / Privacy & Weekly ID IPC
+// ---------- Profile / Privacy & Weekly ID IPC ----------
 ipcMain.handle("profile-get", () => profileManager?.getPublicProfile());
 ipcMain.handle("profile-update", (_event, patch) => profileManager?.updateProfile(patch));
 ipcMain.handle("profile-pick-avatar", () => profileManager?.pickCustomAvatar(mainWindow));
 ipcMain.handle("weekly-id-get", () => profileManager?.getWeeklyIdState());
 ipcMain.handle("weekly-id-save", (_event, { id, forceReset }) => profileManager?.saveWeeklyId(id, Boolean(forceReset)));
 
-// Update Center IPC
+// ---------- Update Center IPC ----------
 ipcMain.handle("updater-get-state", () => updateManager?.getState());
 ipcMain.handle("updater-check", () => updateManager?.checkForUpdates(true));
 ipcMain.handle("updater-download", () => updateManager?.downloadUpdate());

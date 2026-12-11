@@ -33,14 +33,16 @@ namespace CostamedInputHelper
 
         private const uint MAPVK_VK_TO_VSC = 0;
 
-        // Low-level keyboard hook constants
+        // Low-level hook constants
         private const int WH_KEYBOARD_LL = 13;
+        private const int WH_MOUSE_LL = 14;
         private const int WM_KEYDOWN = 0x0100;
         private const int WM_KEYUP = 0x0101;
         private const int WM_SYSKEYDOWN = 0x0104;
         private const int WM_SYSKEYUP = 0x0105;
         private const uint LLKHF_EXTENDED = 0x01;
         private const uint LLKHF_INJECTED = 0x10;
+        private const uint LLMHF_INJECTED = 0x01;
 
         private const int VK_TAB = 0x09;
         private const int VK_ESCAPE = 0x1B;
@@ -60,6 +62,9 @@ namespace CostamedInputHelper
 
         // Hook state
         private static volatile bool _hookActive = false;
+        private static volatile bool _lockLocalInput = false;
+        private static int _escTapCount = 0;
+        private static long _lastEscTick = 0;
         private static bool _lWinDown = false;
         private static bool _rWinDown = false;
         private static bool _lAltDown = false;
@@ -69,10 +74,23 @@ namespace CostamedInputHelper
         private static bool _lShiftDown = false;
         private static bool _rShiftDown = false;
         private static IntPtr _hookHandle = IntPtr.Zero;
-        private static LowLevelKeyboardProc _hookProcDelegate;
+        private static IntPtr _mouseHookHandle = IntPtr.Zero;
+        private static LowLevelHookProc _hookProcDelegate;
+        private static LowLevelHookProc _mouseHookProcDelegate;
         private static uint _hookThreadId = 0;
 
-        private delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
+        private delegate IntPtr LowLevelHookProc(int nCode, IntPtr wParam, IntPtr lParam);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MSLLHOOKSTRUCT
+        {
+            public int ptX;
+            public int ptY;
+            public uint mouseData;
+            public uint flags;
+            public uint time;
+            public IntPtr dwExtraInfo;
+        }
 
         [StructLayout(LayoutKind.Sequential)]
         private struct KBDLLHOOKSTRUCT
@@ -159,7 +177,10 @@ namespace CostamedInputHelper
         private static extern bool SetProcessDpiAwarenessContext(IntPtr dpiContext);
 
         [DllImport("user32.dll", SetLastError = true)]
-        private static extern IntPtr SetWindowsHookEx(int idHook, LowLevelKeyboardProc lpfn, IntPtr hMod, uint dwThreadId);
+        private static extern IntPtr SetWindowsHookEx(int idHook, LowLevelHookProc lpfn, IntPtr hMod, uint dwThreadId);
+
+        [DllImport("sas.dll", SetLastError = true)]
+        private static extern void SendSAS(bool asUser);
 
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool UnhookWindowsHookEx(IntPtr hhk);
@@ -216,9 +237,23 @@ namespace CostamedInputHelper
             _rShiftDown = false;
         }
 
+        private static IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
+        {
+            if (nCode >= 0 && _lockLocalInput)
+            {
+                var ms = (MSLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(MSLLHOOKSTRUCT));
+                // Block physical mouse events while allowing remote SendInput events through
+                if ((ms.flags & LLMHF_INJECTED) == 0)
+                {
+                    return new IntPtr(1);
+                }
+            }
+            return CallNextHookEx(_mouseHookHandle, nCode, wParam, lParam);
+        }
+
         private static IntPtr KeyboardHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
         {
-            if (nCode >= 0 && _hookActive)
+            if (nCode >= 0 && (_hookActive || _lockLocalInput))
             {
                 var kb = (KBDLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(KBDLLHOOKSTRUCT));
 
@@ -229,7 +264,28 @@ namespace CostamedInputHelper
                     bool isDown = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
                     bool isUp = msg == WM_KEYUP || msg == WM_SYSKEYUP;
 
-                    if (isDown || isUp)
+                    if (_lockLocalInput)
+                    {
+                        // Safety escape: 3 rapid Escape presses always unlock local keyboard/mouse
+                        if (isDown && (int)kb.vkCode == VK_ESCAPE)
+                        {
+                            long now = Environment.TickCount;
+                            if (now - _lastEscTick < 1200) _escTapCount++;
+                            else _escTapCount = 1;
+                            _lastEscTick = now;
+
+                            if (_escTapCount >= 3)
+                            {
+                                _lockLocalInput = false;
+                                _escTapCount = 0;
+                                WriteOut("LOCK_ESCAPED");
+                                return CallNextHookEx(_hookHandle, nCode, wParam, lParam);
+                            }
+                        }
+                        return new IntPtr(1);
+                    }
+
+                    if (_hookActive && (isDown || isUp))
                     {
                         int vk = (int)kb.vkCode;
                         int ext = (kb.flags & LLKHF_EXTENDED) != 0 ? 1 : 0;
@@ -293,19 +349,26 @@ namespace CostamedInputHelper
             {
                 _hookThreadId = GetCurrentThreadId();
                 _hookProcDelegate = KeyboardHookCallback;
+                _mouseHookProcDelegate = MouseHookCallback;
                 IntPtr hMod = GetModuleHandle(null);
                 _hookHandle = SetWindowsHookEx(WH_KEYBOARD_LL, _hookProcDelegate, hMod, 0);
+                _mouseHookHandle = SetWindowsHookEx(WH_MOUSE_LL, _mouseHookProcDelegate, hMod, 0);
 
                 MSG msg;
                 while (GetMessage(out msg, IntPtr.Zero, 0, 0) > 0)
                 {
-                    // Win32 message loop required for WH_KEYBOARD_LL
+                    // Win32 message loop required for low-level hooks
                 }
 
                 if (_hookHandle != IntPtr.Zero)
                 {
                     UnhookWindowsHookEx(_hookHandle);
                     _hookHandle = IntPtr.Zero;
+                }
+                if (_mouseHookHandle != IntPtr.Zero)
+                {
+                    UnhookWindowsHookEx(_mouseHookHandle);
+                    _mouseHookHandle = IntPtr.Zero;
                 }
             });
             thread.IsBackground = true;
@@ -510,6 +573,33 @@ namespace CostamedInputHelper
                             ResetHookModifiers();
                             break;
 
+                        case "LOCK_ON":
+                            _escTapCount = 0;
+                            _lockLocalInput = true;
+                            break;
+
+                        case "LOCK_OFF":
+                            _lockLocalInput = false;
+                            _escTapCount = 0;
+                            break;
+
+                        case "SAS":
+                            try
+                            {
+                                SendSAS(false);
+                            }
+                            catch
+                            {
+                                // Fallback: Ctrl+Shift+Esc when not running with SAS privilege
+                                KeyEvent(0x11, false, false);
+                                KeyEvent(0x10, false, false);
+                                KeyEvent(0x1B, false, false);
+                                KeyEvent(0x1B, false, true);
+                                KeyEvent(0x10, false, true);
+                                KeyEvent(0x11, false, true);
+                            }
+                            break;
+
                         case "M":
                             if (parts.Length >= 3)
                             {
@@ -566,6 +656,7 @@ namespace CostamedInputHelper
 
                         case "EXIT":
                             _hookActive = false;
+                            _lockLocalInput = false;
                             if (_hookThreadId != 0)
                                 PostThreadMessage(_hookThreadId, 0x0012 /* WM_QUIT */, IntPtr.Zero, IntPtr.Zero);
                             return;

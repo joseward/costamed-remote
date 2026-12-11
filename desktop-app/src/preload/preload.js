@@ -7,6 +7,8 @@ contextBridge.exposeInMainWorld("costamedAPI", {
     ipcRenderer.invoke("select-capture-source", { sourceId, displayId }),
   setAudioLoopback: (enabled) => ipcRenderer.invoke("set-audio-loopback", enabled),
   copyText: (text) => ipcRenderer.invoke("copy-text", text),
+  clipboardReadText: () => ipcRenderer.invoke("clipboard-read-text"),
+  clipboardWriteText: (text) => ipcRenderer.invoke("clipboard-write-text", text),
   toggleFullscreen: () => ipcRenderer.invoke("toggle-fullscreen"),
   showWindow: () => ipcRenderer.invoke("show-window"),
   minimizeWindow: () => ipcRenderer.invoke("minimize-window"),
@@ -19,6 +21,50 @@ contextBridge.exposeInMainWorld("costamedAPI", {
   setSessionId: (formattedId) => ipcRenderer.invoke("set-session-id", formattedId),
   setAutoStart: (enabled) => ipcRenderer.invoke("set-auto-start", enabled),
   injectInput: (event) => ipcRenderer.send("inject-input", event),
+
+  // Host Floating HUD & Whiteboard
+  hostHudShow: (payload) => ipcRenderer.invoke("host-hud-show", payload),
+  hostHudChatIncoming: (msg) => ipcRenderer.invoke("host-hud-chat-incoming", msg),
+  hostHudClose: () => ipcRenderer.invoke("host-hud-close"),
+  hostSetLocalLock: (locked) => ipcRenderer.invoke("host-set-local-lock", locked),
+  hostWhiteboardCmd: (cmd) => ipcRenderer.send("host-whiteboard-cmd", cmd),
+  onHostHudChatOutgoing: (cb) => {
+    const listener = (_e, text) => cb(text);
+    ipcRenderer.on("host-hud-chat-outgoing", listener);
+    return () => ipcRenderer.removeListener("host-hud-chat-outgoing", listener);
+  },
+  onHostHudDisconnect: (cb) => {
+    const listener = () => cb();
+    ipcRenderer.on("host-hud-disconnect", listener);
+    return () => ipcRenderer.removeListener("host-hud-disconnect", listener);
+  },
+  onHostLockEscaped: (cb) => {
+    const listener = () => cb();
+    ipcRenderer.on("host-lock-escaped", listener);
+    return () => ipcRenderer.removeListener("host-lock-escaped", listener);
+  },
+
+  // Historial y Favoritos
+  historyList: () => ipcRenderer.invoke("history-list"),
+  historyRecord: (entry) => ipcRenderer.invoke("history-record", entry),
+  historyToggleFav: (id) => ipcRenderer.invoke("history-toggle-fav", id),
+  historySetAlias: (id, alias) => ipcRenderer.invoke("history-set-alias", { id, alias }),
+  historyRemove: (id) => ipcRenderer.invoke("history-remove", id),
+
+  // Transferencia de Archivos P2P y Grabación Local
+  filesPickToSend: () => ipcRenderer.invoke("files-pick-to-send"),
+  filesReadChunk: (filePath, offset, length) => ipcRenderer.invoke("files-read-chunk", { filePath, offset, length }),
+  filesBeginReceive: (transferId, fileName, totalSize) =>
+    ipcRenderer.invoke("files-begin-receive", { transferId, fileName, totalSize }),
+  filesWriteChunk: (transferId, data) => ipcRenderer.invoke("files-write-chunk", { transferId, data }),
+  filesFinishReceive: (transferId, aborted = false) =>
+    ipcRenderer.invoke("files-finish-receive", { transferId, aborted }),
+  filesOpenFolder: (kind) => ipcRenderer.invoke("files-open-folder", kind),
+  recordingSave: (data, peerName) => ipcRenderer.invoke("recording-save", { data, peerName }),
+
+  // Elevación UAC / Servicio Windows
+  elevationRestartAsAdmin: () => ipcRenderer.invoke("elevation-restart-as-admin"),
+  elevationToggleService: (install) => ipcRenderer.invoke("elevation-toggle-service", install),
 
   // Ajustes de Seguridad
   securityGet: () => ipcRenderer.invoke("security-get"),

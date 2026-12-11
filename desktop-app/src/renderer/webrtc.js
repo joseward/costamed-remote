@@ -1,4 +1,5 @@
 // Ultra-low-latency WebRTC Peer Engine for Costamed Remote
+// Supports hardware-accelerated video, WASAPI audio, dual input channels, P2P file transfer, and auto ICE restart.
 
 export const QUALITY_PRESETS = {
   "low-latency": {
@@ -27,15 +28,18 @@ export const QUALITY_PRESETS = {
 const DEFAULT_ICE_SERVERS = [
   { urls: "stun:stun.l.google.com:19302" },
   { urls: "stun:stun1.l.google.com:19302" },
+  { urls: "stun:stun2.l.google.com:19302" },
   { urls: "stun:stun.cloudflare.com:3478" },
 ];
+
+const FILE_CHUNK_SIZE = 32 * 1024; // 32 KB chunks for fast, safe SCTP DataChannel streaming
+const MAX_BUFFERED_AMOUNT = 512 * 1024;
 
 function preferHardwareCodecs(transceiver) {
   if (!transceiver || typeof transceiver.setCodecPreferences !== "function") return;
   const caps = RTCRtpSender.getCapabilities?.("video");
   if (!caps || !caps.codecs) return;
 
-  // Prefer H.264 (hardware NVENC/QSV/AMF on Windows 10+), then VP8, then VP9
   const h264 = [];
   const vp8 = [];
   const rest = [];
@@ -58,13 +62,24 @@ function preferHardwareCodecs(transceiver) {
 }
 
 export class RemoteSession {
-  constructor({ role, peerId, iceServers, sendSignal, onRemoteStream, onControlMessage, onStateChange, onStats }) {
+  constructor({
+    role,
+    peerId,
+    iceServers,
+    sendSignal,
+    onRemoteStream,
+    onControlMessage,
+    onFileMessage,
+    onStateChange,
+    onStats,
+  }) {
     this.role = role; // 'host' | 'viewer'
     this.peerId = peerId;
     this.iceServers = Array.isArray(iceServers) && iceServers.length ? iceServers : DEFAULT_ICE_SERVERS;
     this.sendSignal = sendSignal;
     this.onRemoteStream = onRemoteStream;
     this.onControlMessage = onControlMessage;
+    this.onFileMessage = onFileMessage;
     this.onStateChange = onStateChange;
     this.onStats = onStats;
 
@@ -75,16 +90,24 @@ export class RemoteSession {
     this.remoteStream = null;
     this.videoSender = null;
     this.audioSender = null;
+
     this.moveChannel = null;
     this.reliableChannel = null;
+    this.fileChannel = null;
+
     this.pendingIce = [];
     this.remoteDescSet = false;
     this.statsTimer = null;
     this.pingTimer = null;
+    this.iceRestartTimer = null;
+    this.iceRestartAttempts = 0;
+
     this.lastBytesReceived = 0;
     this.lastStatsTime = 0;
     this.measuredRttMs = null;
     this.closed = false;
+
+    this.incomingFileState = null;
   }
 
   async initPeerConnection() {
@@ -107,21 +130,50 @@ export class RemoteSession {
 
     this.pc.onconnectionstatechange = () => {
       const state = this.pc?.connectionState || "closed";
+      if (state === "connected") {
+        this.iceRestartAttempts = 0;
+        clearTimeout(this.iceRestartTimer);
+      }
       this.onStateChange?.(state);
     };
 
     this.pc.oniceconnectionstatechange = () => {
       const state = this.pc?.iceConnectionState;
-      if (state === "failed" || state === "disconnected") {
-        this.onStateChange?.(state);
+      if (state === "connected" || state === "completed") {
+        this.iceRestartAttempts = 0;
+        clearTimeout(this.iceRestartTimer);
+        this.onStateChange?.("connected");
+        return;
+      }
+
+      if (state === "disconnected" && !this.closed) {
+        this.onStateChange?.("reconnecting");
+        clearTimeout(this.iceRestartTimer);
+        this.iceRestartTimer = setTimeout(() => {
+          if (this.closed || !this.pc) return;
+          if (this.pc.iceConnectionState === "disconnected" || this.pc.iceConnectionState === "failed") {
+            if (this.role === "host" && this.iceRestartAttempts < 3) {
+              this.attemptIceRestart();
+            } else if (this.role === "viewer" && this.iceRestartAttempts < 3) {
+              this.iceRestartAttempts += 1;
+              this.sendReliable({ t: "ice-restart-request" });
+            } else {
+              this.onStateChange?.("failed");
+            }
+          }
+        }, 2500);
+      } else if (state === "failed" && !this.closed) {
+        if (this.role === "host" && this.iceRestartAttempts < 3) {
+          this.attemptIceRestart();
+        } else {
+          this.onStateChange?.("failed");
+        }
       }
     };
 
     if (this.role === "viewer") {
       this.remoteStream = new MediaStream();
-      // Viewer receives video + optional audio tracks and data channels initiated by Host
       this.pc.ontrack = (e) => {
-        // Minimize WebRTC receiver playout/jitter buffer delay
         try {
           if (e.receiver) {
             if ("playoutDelayHint" in e.receiver) e.receiver.playoutDelayHint = 0;
@@ -131,7 +183,6 @@ export class RemoteSession {
           // ignore
         }
 
-        // Accumulate both video and audio tracks cleanly into a single MediaStream
         if (!this.remoteStream.getTrackById(e.track.id)) {
           this.remoteStream.addTrack(e.track);
         }
@@ -140,12 +191,19 @@ export class RemoteSession {
 
       this.pc.ondatachannel = (e) => {
         const ch = e.channel;
-        if (ch.label === "input-move") this.moveChannel = ch;
-        else this.reliableChannel = ch;
-        this.setupDataChannel(ch);
+        if (ch.label === "input-move") {
+          this.moveChannel = ch;
+          this.setupDataChannel(ch);
+        } else if (ch.label === "file-transfer") {
+          this.fileChannel = ch;
+          this.setupFileChannel(ch);
+        } else {
+          this.reliableChannel = ch;
+          this.setupDataChannel(ch);
+        }
       };
     } else {
-      // Host creates both low-latency DataChannels before creating the Offer
+      // Host creates all 3 channels cleanly before creating Offer
       this.moveChannel = this.pc.createDataChannel("input-move", {
         ordered: false,
         maxRetransmits: 0,
@@ -155,8 +213,30 @@ export class RemoteSession {
         ordered: true,
       });
 
+      this.fileChannel = this.pc.createDataChannel("file-transfer", {
+        ordered: true,
+      });
+
       this.setupDataChannel(this.moveChannel);
       this.setupDataChannel(this.reliableChannel);
+      this.setupFileChannel(this.fileChannel);
+    }
+  }
+
+  async attemptIceRestart() {
+    if (this.closed || !this.pc) return;
+    this.iceRestartAttempts += 1;
+    this.onStateChange?.("reconnecting");
+    try {
+      const offer = await this.pc.createOffer({ iceRestart: true });
+      await this.pc.setLocalDescription(offer);
+      this.sendSignal({
+        type: "webrtc-offer",
+        targetId: this.peerId,
+        sdp: this.pc.localDescription,
+      });
+    } catch (err) {
+      console.warn("[WebRTC] Error en ICE restart:", err.message);
     }
   }
 
@@ -166,7 +246,6 @@ export class RemoteSession {
         if (this.role === "viewer") {
           this.startStatsAndPing();
         } else {
-          // Host notifies viewer of available displays as soon as channel opens
           this.onControlMessage?.({ type: "channel-open" });
         }
       }
@@ -188,9 +267,84 @@ export class RemoteSession {
         this.measuredRttMs = Math.max(1, Math.round(performance.now() - msg.ts));
         return;
       }
+      if (msg.t === "ice-restart-request" && this.role === "host") {
+        this.attemptIceRestart();
+        return;
+      }
 
       this.onControlMessage?.(msg);
     };
+  }
+
+  setupFileChannel(ch) {
+    ch.binaryType = "arraybuffer";
+    ch.bufferedAmountLowThreshold = 128 * 1024;
+
+    ch.onmessage = (e) => {
+      if (typeof e.data === "string") {
+        let meta;
+        try {
+          meta = JSON.parse(e.data);
+        } catch {
+          return;
+        }
+        this.onFileMessage?.({ kind: "meta", meta });
+      } else if (e.data instanceof ArrayBuffer) {
+        this.onFileMessage?.({ kind: "chunk", data: new Uint8Array(e.data) });
+      }
+    };
+  }
+
+  async waitForFileChannelBuffer() {
+    const ch = this.fileChannel;
+    if (!ch || ch.readyState !== "open") throw new Error("Canal de archivos no disponible.");
+    if (ch.bufferedAmount <= MAX_BUFFERED_AMOUNT) return;
+    await new Promise((resolve, reject) => {
+      const onLow = () => {
+        cleanup();
+        resolve();
+      };
+      const onClose = () => {
+        cleanup();
+        reject(new Error("Conexión cerrada durante la transferencia."));
+      };
+      const cleanup = () => {
+        ch.removeEventListener("bufferedamountlow", onLow);
+        ch.removeEventListener("close", onClose);
+      };
+      ch.addEventListener("bufferedamountlow", onLow);
+      ch.addEventListener("close", onClose);
+    });
+  }
+
+  async sendFile({ transferId, name, size, path }, readChunkFn, onProgress) {
+    if (!this.fileChannel || this.fileChannel.readyState !== "open") {
+      throw new Error("El canal de archivos aún no está conectado.");
+    }
+
+    this.fileChannel.send(JSON.stringify({ op: "start", transferId, name, size }));
+    let offset = 0;
+
+    while (offset < size) {
+      if (this.closed || !this.fileChannel || this.fileChannel.readyState !== "open") {
+        throw new Error("Transferencia interrumpida.");
+      }
+      await this.waitForFileChannelBuffer();
+      const length = Math.min(FILE_CHUNK_SIZE, size - offset);
+      const chunk = await readChunkFn(path, offset, length);
+      const u8 = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
+      this.fileChannel.send(u8);
+      offset += u8.byteLength;
+      onProgress?.(Math.min(100, Math.round((offset / Math.max(1, size)) * 100)), offset, size);
+    }
+
+    this.fileChannel.send(JSON.stringify({ op: "end", transferId, name, size }));
+  }
+
+  sendFileMeta(meta) {
+    if (this.fileChannel && this.fileChannel.readyState === "open") {
+      this.fileChannel.send(JSON.stringify(meta));
+    }
   }
 
   async startAsHost(presetKey = "low-latency", audioConfig = { transmitMode: "system", transmitDeviceId: "" }) {
@@ -223,7 +377,6 @@ export class RemoteSession {
         audio: wantSystemAudio,
       });
     } catch (err) {
-      // Fallback gracefully to video-only if Windows loopback audio fails on a device without audio output
       if (wantSystemAudio) {
         console.warn("[WebRTC] Audio loopback no disponible, continuando solo con video:", err.message);
         stream = await navigator.mediaDevices.getDisplayMedia({
@@ -259,7 +412,6 @@ export class RemoteSession {
       preferHardwareCodecs(transceiver);
     }
 
-    // Attach optional audio track (system loopback or selected input device)
     if (attachAudio && audioConfig && audioConfig.transmitMode !== "off") {
       let audioTrack = null;
 
@@ -377,7 +529,6 @@ export class RemoteSession {
 
   sendMouseMove(x, y) {
     if (this.moveChannel && this.moveChannel.readyState === "open") {
-      // Drop if buffer has queued data to keep movement strictly real-time
       if (this.moveChannel.bufferedAmount > 4096) return;
       this.moveChannel.send(JSON.stringify({ t: "mm", x, y }));
     } else if (this.reliableChannel && this.reliableChannel.readyState === "open" && this.reliableChannel.bufferedAmount < 4096) {
@@ -455,6 +606,7 @@ export class RemoteSession {
 
   close() {
     this.closed = true;
+    clearTimeout(this.iceRestartTimer);
     if (this.pingTimer) clearInterval(this.pingTimer);
     if (this.statsTimer) clearInterval(this.statsTimer);
     if (this.moveChannel) {
@@ -462,6 +614,9 @@ export class RemoteSession {
     }
     if (this.reliableChannel) {
       try { this.reliableChannel.close(); } catch {}
+    }
+    if (this.fileChannel) {
+      try { this.fileChannel.close(); } catch {}
     }
     if (this.localStream) {
       for (const t of this.localStream.getTracks()) t.stop();

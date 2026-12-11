@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline';"
+    />
+    <title>Costamed Remote - Pizarra</title>
+    <style>
+      * { margin: 0; padding: 0; }
+      html, body, canvas {
+        width: 100vw;
+        height: 100vh;
+        overflow: hidden;
+        background: transparent;
+        pointer-events: none;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="wb"></canvas>
+    <script>
+      const canvas = document.getElementById("wb");
+      const ctx = canvas.getContext("2d");
+
+      function resize() {
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+      }
+      resize();
+      window.addEventListener("resize", resize);
+
+      window.hudAPI.onWhiteboardCmd((cmd) => {
+        if (!cmd) return;
+        if (cmd.op === "clear") {
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          return;
+        }
+        if (cmd.op === "draw") {
+          ctx.strokeStyle = cmd.color || "#ef4444";
+          ctx.lineWidth = cmd.width || 4;
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.beginPath();
+          ctx.moveTo(cmd.x1 * canvas.width, cmd.y1 * canvas.height);
+          ctx.lineTo(cmd.x2 * canvas.width, cmd.y2 * canvas.height);
+          ctx.stroke();
+        }
+      });
+    </script>
+  </body>
+</html>
