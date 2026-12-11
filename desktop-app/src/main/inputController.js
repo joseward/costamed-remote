@@ -7,6 +7,7 @@ class InputController {
   constructor() {
     this.proc = null;
     this.ready = false;
+    this.stopping = false;
     this.stdoutBuffer = "";
     this.onHookKey = null;
     this.onLockEscaped = null;
@@ -16,6 +17,7 @@ class InputController {
   }
 
   start() {
+    if (this.stopping) return false;
     if (this.proc && !this.proc.killed) return true;
     if (!fs.existsSync(this.helperPath)) {
       console.error("[InputController] No se encontró InputHelper.exe en:", this.helperPath);
@@ -26,6 +28,10 @@ class InputController {
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     });
+
+    // Prevent uncaught async EPIPE errors if helper exits while app is closing or restarting
+    this.proc.stdin.on("error", () => {});
+    this.proc.on("error", () => {});
 
     this.proc.stdout.on("data", (chunk) => {
       this.stdoutBuffer += chunk.toString("utf8");
@@ -82,13 +88,17 @@ class InputController {
   }
 
   sendRaw(cmd) {
+    if (this.stopping) return;
     if (!this.proc || this.proc.killed) {
       if (!this.start()) return;
     }
+    if (!this.proc || !this.proc.stdin || this.proc.stdin.destroyed || !this.proc.stdin.writable) {
+      return;
+    }
     try {
       this.proc.stdin.write(cmd + "\n");
-    } catch (err) {
-      console.error("[InputController] Error enviando comando:", err.message);
+    } catch {
+      // Ignore write error if helper just exited
     }
   }
 
@@ -219,9 +229,13 @@ class InputController {
   }
 
   stop() {
+    this.stopping = true;
     if (this.proc && !this.proc.killed) {
       try {
-        this.proc.stdin.write("EXIT\n");
+        if (this.proc.stdin && !this.proc.stdin.destroyed && this.proc.stdin.writable) {
+          this.proc.stdin.write("EXIT\n");
+          this.proc.stdin.end();
+        }
         this.proc.kill();
       } catch {
         // ignore
