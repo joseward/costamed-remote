@@ -119,6 +119,17 @@ export function getNormalizedVideoCoords(videoEl, clientX, clientY) {
   const rect = videoEl.getBoundingClientRect();
   if (rect.width <= 0 || rect.height <= 0) return null;
 
+  // In 1:1 native scale mode, the <video> element matches the video aspect ratio directly
+  if (videoEl.classList.contains("scale-native")) {
+    const relX = (clientX - rect.left) / rect.width;
+    const relY = (clientY - rect.top) / rect.height;
+    return {
+      x: Math.max(0, Math.min(1, relX)),
+      y: Math.max(0, Math.min(1, relY)),
+      inside: relX >= 0 && relX <= 1 && relY >= 0 && relY <= 1,
+    };
+  }
+
   const vw = videoEl.videoWidth || rect.width;
   const vh = videoEl.videoHeight || rect.height;
 

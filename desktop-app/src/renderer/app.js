@@ -67,6 +67,9 @@ const elWbToolbar = document.getElementById("wb-toolbar");
 const elDropMask = document.getElementById("viewer-drop-mask");
 const elViewerDisplayBar = document.getElementById("viewer-display-bar");
 const elViewerQuality = document.getElementById("viewer-quality");
+const elBtnViewerActions = document.getElementById("btn-viewer-actions");
+const elViewerActionsMenu = document.getElementById("viewer-actions-menu");
+const elBtnViewerScale = document.getElementById("btn-viewer-scale");
 const elBtnViewerKbLock = document.getElementById("btn-viewer-kb-lock");
 const elBtnViewerLockRemote = document.getElementById("btn-viewer-lock-remote");
 const elBtnViewerWb = document.getElementById("btn-viewer-whiteboard");
@@ -75,6 +78,7 @@ const elBtnViewerChat = document.getElementById("btn-viewer-chat");
 const elViewerChatBadge = document.getElementById("viewer-chat-badge");
 const elBtnViewerRecord = document.getElementById("btn-viewer-record");
 const elBtnViewerMute = document.getElementById("btn-viewer-mute");
+const elMetricE2e = document.getElementById("metric-e2e");
 const elMetricRtt = document.getElementById("metric-rtt");
 const elMetricFps = document.getElementById("metric-fps");
 const elMetricRes = document.getElementById("metric-res");
@@ -105,20 +109,31 @@ const elBtnUpdPrimary = document.getElementById("btn-upd-primary");
 const elSecIntAlways = document.getElementById("sec-int-always");
 const elSecIntVisible = document.getElementById("sec-int-visible");
 const elSecIntNever = document.getElementById("sec-int-never");
+const elSecProfileSelect = document.getElementById("sec-profile-select");
+const elBtnSecDeleteProfile = document.getElementById("btn-sec-delete-profile");
+const elSecProfileEnabledRow = document.getElementById("sec-profile-enabled-row");
+const elSecProfileEnabled = document.getElementById("sec-profile-enabled");
 const elSecUnattended = document.getElementById("sec-unattended-enabled");
 const elSecPwStatus = document.getElementById("sec-password-status");
 const elBtnSecTogglePw = document.getElementById("btn-sec-toggle-pw");
 const elBtnSecClearPw = document.getElementById("btn-sec-clear-pw");
-const elSecPwEditor = document.getElementById("sec-pw-editor");
+const elProfilePwModal = document.getElementById("profile-pw-modal");
+const elProfilePwForm = document.getElementById("profile-pw-form");
+const elProfilePwTitle = document.getElementById("profile-pw-title");
 const elSecPwInput = document.getElementById("sec-pw-input");
 const elSecPwConfirm = document.getElementById("sec-pw-confirm");
 const elSecPwError = document.getElementById("sec-pw-error");
+const elNewProfileModal = document.getElementById("new-profile-modal");
+const elNewProfileForm = document.getElementById("new-profile-form");
+const elInputNewProfileName = document.getElementById("input-new-profile-name");
+const elNewProfileError = document.getElementById("new-profile-error");
 const elSecAllowInput = document.getElementById("sec-allow-input");
 const elSecAllowShortcuts = document.getElementById("sec-allow-shortcuts");
 const elSecAllowClipboard = document.getElementById("sec-allow-clipboard");
 const elSecAllowFiles = document.getElementById("sec-allow-files");
 const elSecAllowWhiteboard = document.getElementById("sec-allow-whiteboard");
 const elSecAllowBlockLocal = document.getElementById("sec-allow-block-local");
+const elSecRotatePin = document.getElementById("sec-rotate-pin-session");
 const elSecLockDisconnect = document.getElementById("sec-lock-on-disconnect");
 const elSecRegenIdDisconnect = document.getElementById("sec-regen-id-disconnect");
 const elSecWhitelistEnabled = document.getElementById("sec-whitelist-enabled");
@@ -127,6 +142,7 @@ const elSecWhitelistInput = document.getElementById("sec-whitelist-input");
 const elSecWhitelistList = document.getElementById("sec-whitelist-list");
 const elSecIdleEnabled = document.getElementById("sec-idle-enabled");
 const elSecIdleMinutes = document.getElementById("sec-idle-minutes");
+const elSecAuditList = document.getElementById("sec-audit-list");
 
 const elGenAutoStart = document.getElementById("gen-autostart");
 const elGenAutoUpdate = document.getElementById("gen-auto-update");
@@ -205,6 +221,9 @@ let installOnDownloadComplete = false;
 
 // Security, Privacy & Audio State + Clipboard & Idle Monitors
 let securitySettings = null;
+let selectedProfileId = "default";
+let activeHostProfilePermissions = null;
+let activeHostProfileName = "Predeterminado";
 let profileSettings = null;
 let audioSettings = loadAudioSettings();
 let hostIdleTimer = null;
@@ -214,6 +233,7 @@ let lastClipboardText = "";
 
 // Mouse coalescing & Whiteboard Drawing State
 let pendingMouseMove = null;
+let lastSentMousePos = { x: -1, y: -1 };
 let mouseMoveRaf = null;
 const pressedModifierVks = new Set();
 let wbColor = "#ef4444";
@@ -348,8 +368,9 @@ function ensureClipboardSyncLoop() {
     if (activeTab && activeTab.session) {
       activeTab.session.sendReliable({ t: "clip", text });
     }
-    // Push to connected viewer if we are acting as Host and clipboard sync is permitted
-    if (hostSession && securitySettings?.allowClipboardSync !== false) {
+    // Push to connected viewer if we are acting as Host and active profile permits clipboard sync
+    const hostPerms = activeHostProfilePermissions || securitySettings;
+    if (hostSession && hostPerms?.allowClipboardSync !== false) {
       hostSession.sendReliable({ t: "clip", text });
     }
   }, 700);
@@ -517,7 +538,11 @@ async function handleIncomingRequest(msg) {
   }
 
   if (decision.action === "accept") {
-    await acceptIncomingConnection(msg);
+    await acceptIncomingConnection(msg, {
+      profileId: decision.profileId || "default",
+      profileName: decision.profileName || "Predeterminado",
+      usedTempPin: decision.via === "PIN",
+    });
     showToast(`Conexión aceptada (${decision.via || "PIN"}) de ${msg.fromName}`);
     return;
   }
@@ -555,9 +580,10 @@ async function handleIncomingRequest(msg) {
 }
 
 async function handleHostIncomingFile(evt) {
-  if (securitySettings?.allowFileTransfer === false) {
+  const hostPerms = activeHostProfilePermissions || securitySettings;
+  if (hostPerms?.allowFileTransfer === false) {
     if (evt.kind === "meta" && evt.meta.op === "start") {
-      hostSession?.sendFileMeta({ op: "rejected", transferId: evt.meta.transferId, reason: "Transferencia de archivos desactivada en este equipo." });
+      hostSession?.sendFileMeta({ op: "rejected", transferId: evt.meta.transferId, reason: "El perfil activo no permite transferencia de archivos." });
     }
     return;
   }
@@ -565,31 +591,65 @@ async function handleHostIncomingFile(evt) {
   if (evt.kind === "meta") {
     const m = evt.meta;
     if (m.op === "start") {
-      const started = await api.filesBeginReceive(m.transferId, m.name, m.size);
-      hostIncomingTransfer = { transferId: m.transferId, fileName: started.fileName, size: m.size, received: 0 };
-      showToast(`Recibiendo archivo: ${started.fileName}`);
+      try {
+        const started = await api.filesBeginReceive(m.transferId, m.name, m.size);
+        hostIncomingTransfer = {
+          transferId: m.transferId,
+          fileName: started.fileName,
+          size: m.size,
+          received: 0,
+          isExecutable: Boolean(started.isExecutable),
+        };
+        showToast(
+          started.isExecutable
+            ? `Aviso: recibiendo archivo ejecutable (${started.fileName})`
+            : `Recibiendo archivo: ${started.fileName}`
+        );
+      } catch (err) {
+        hostSession?.sendFileMeta({ op: "rejected", transferId: m.transferId, reason: err?.message || "Archivo rechazado." });
+      }
     } else if (m.op === "end" && hostIncomingTransfer && hostIncomingTransfer.transferId === m.transferId) {
       const done = await api.filesFinishReceive(m.transferId, false);
       hostIncomingTransfer = null;
       if (done) {
         hostSession?.sendFileMeta({ op: "ack", transferId: m.transferId, fileName: done.fileName });
-        showToast(`Archivo guardado en Descargas\\Costamed Remote\\${done.fileName}`);
+        showToast(
+          done.isExecutable
+            ? `Ejecutable guardado en Descargas\\Costamed Remote\\${done.fileName} (verifica antes de abrir)`
+            : `Archivo guardado en Descargas\\Costamed Remote\\${done.fileName}`
+        );
       }
     }
   } else if (evt.kind === "chunk" && hostIncomingTransfer) {
     hostIncomingTransfer.received += evt.data.byteLength;
-    await api.filesWriteChunk(hostIncomingTransfer.transferId, evt.data);
+    const ok = await api.filesWriteChunk(hostIncomingTransfer.transferId, evt.data);
+    if (!ok) {
+      hostSession?.sendFileMeta({
+        op: "rejected",
+        transferId: hostIncomingTransfer.transferId,
+        reason: "Archivo excede el límite permitido (500 MB).",
+      });
+      hostIncomingTransfer = null;
+    }
   }
 }
 
-async function acceptIncomingConnection(req) {
+async function acceptIncomingConnection(req, authInfo = {}) {
   pendingIncoming = null;
   elIncomingModal.classList.add("hidden");
 
   await detectLocalDisplaysAndSelectPrimary();
 
+  const appliedProfileId = authInfo.profileId || "default";
+  activeHostProfileName = authInfo.profileName || "Predeterminado";
+  activeHostProfilePermissions = await api.securitySetActiveProfile(appliedProfileId);
+
   hostAutoMinimized = false;
-  hostPeerMeta = { id: req.fromId, name: req.fromName || "Usuario remoto" };
+  hostPeerMeta = {
+    id: req.fromId,
+    name: req.fromName || "Usuario remoto",
+    profileName: activeHostProfileName,
+  };
 
   hostSession = new RemoteSession({
     role: "host",
@@ -599,7 +659,11 @@ async function acceptIncomingConnection(req) {
     onStateChange: (state) => {
       if (state === "connected" && !hostAutoMinimized) {
         hostAutoMinimized = true;
-        api.hostHudShow({ peerName: hostPeerMeta.name, peerId: hostPeerMeta.id, inputLocked: false });
+        api.hostHudShow({
+          peerName: `${hostPeerMeta.name} (${activeHostProfileName})`,
+          peerId: hostPeerMeta.id,
+          inputLocked: false,
+        });
         setTimeout(() => {
           if (hostSession && viewerTabs.size === 0) {
             api.minimizeWindow();
@@ -646,12 +710,13 @@ async function acceptIncomingConnection(req) {
       }
 
       if (msg.t === "set-quality" && msg.preset) {
-        await hostSession?.applyEncodingPreset(msg.preset);
+        await hostSession?.applyEncodingPreset(msg.preset, msg.adaptiveTier || null);
         return;
       }
 
       if (msg.t === "clip") {
-        if (securitySettings?.allowClipboardSync !== false) {
+        const hostPerms = activeHostProfilePermissions || securitySettings;
+        if (hostPerms?.allowClipboardSync !== false) {
           await applyIncomingClipboard(msg.text);
         }
         return;
@@ -680,11 +745,17 @@ async function acceptIncomingConnection(req) {
 
   try {
     await api.setAudioLoopback(audioSettings.transmitMode === "system");
-    await hostSession.startAsHost("low-latency", audioSettings);
+    await hostSession.startAsHost("auto", audioSettings);
     startHostIdleMonitor();
     ensureClipboardSyncLoop();
-    elHostPeerLabel.textContent = `Controlado por ${req.fromName} (ID ${req.fromFormattedId || formatId(req.fromId)})`;
+    elHostPeerLabel.textContent = `Controlado por ${req.fromName} (ID ${req.fromFormattedId || formatId(req.fromId)}) · Perfil: ${activeHostProfileName}`;
     elHostBanner.classList.remove("hidden");
+
+    // Rotate temporary PIN automatically once consumed if enabled in Settings -> Security
+    if (authInfo.usedTempPin && securitySettings?.rotatePinAfterSession !== false) {
+      myPin = generatePin();
+      elMyPin.textContent = myPin;
+    }
 
     sendSignal({
       type: "connect-response",
@@ -735,10 +806,16 @@ function closeHostSession(notifyPeer = true, customReason = "El anfitrión final
 
   if (!hostSession) return;
   const peerId = hostSession.peerId;
+  const peerName = hostPeerMeta?.name || "";
+  const shouldLockWin = Boolean(activeHostProfilePermissions?.lockWindowsOnDisconnect);
   hostSession.close();
   hostSession = null;
   hostPeerMeta = null;
+  activeHostProfilePermissions = null;
+  activeHostProfileName = "Predeterminado";
+  api.securitySetActiveProfile(null);
   elHostBanner.classList.add("hidden");
+  api.securityAuditLog({ type: "disconnected", peerId, peerName, summary: customReason });
   if (notifyPeer) {
     sendSignal({
       type: "session-end",
@@ -752,7 +829,7 @@ function closeHostSession(notifyPeer = true, customReason = "El anfitrión final
   if (securitySettings?.regenerateIdOnDisconnect && ws && ws.readyState === WebSocket.OPEN) {
     sendSignal({ type: "regenerate-id" });
   }
-  if (securitySettings?.lockWindowsOnDisconnect) {
+  if (shouldLockWin) {
     api.securityLockWindows();
   }
 
@@ -839,6 +916,7 @@ async function handleConnectResponse(msg) {
     reconnecting: false,
     muted: audioSettings.playbackMode === "off",
     kbCapture: true,
+    scaleNative: false,
     remoteLocked: false,
     whiteboardActive: false,
     chatOpen: false,
@@ -921,6 +999,9 @@ async function handleConnectResponse(msg) {
     },
     onStats: (stats) => {
       tab.stats = stats;
+      if (tab.quality === "auto" && stats.tierChanged && tab.session) {
+        tab.session.sendReliable({ t: "set-quality", preset: "auto", adaptiveTier: stats.adaptiveTier });
+      }
       if (activeViewerPeerId === tab.peerId) {
         updateTelemetryHud(stats);
       }
@@ -1025,6 +1106,7 @@ function syncActiveViewerUI() {
   }
 
   populateRemoteDisplays(tab.displays, tab.activeDisplayId);
+  applyViewerScaleMode(tab);
   updateViewerKbLockButton(tab);
   elBtnViewerLockRemote.classList.toggle("active", tab.remoteLocked);
   elBtnViewerWb.classList.toggle("active", tab.whiteboardActive);
@@ -1117,7 +1199,21 @@ function populateRemoteDisplays(displays, activeSourceId) {
   elViewerDisplayBar.classList.remove("hidden");
 }
 
+function applyViewerScaleMode(tab) {
+  const native = Boolean(tab?.scaleNative);
+  elRemoteVideo.classList.toggle("scale-native", native);
+  elViewerStage.classList.toggle("scale-native-wrap", native);
+  elBtnViewerScale.classList.toggle("active", native);
+  elBtnViewerScale.title = native
+    ? "Escala 1:1 original (activa). Clic para ajustar a la ventana."
+    : "Ajustar a la ventana. Clic para ver en tamaño 1:1 original.";
+}
+
 function updateTelemetryHud(stats) {
+  if (stats.securityCode) {
+    elMetricE2e.textContent = `🛡 ${stats.securityCode}`;
+    elMetricE2e.classList.remove("hidden");
+  }
   if (stats.rttMs != null) {
     elMetricRtt.textContent = `${stats.rttMs} ms`;
     elMetricRtt.className =
@@ -1311,11 +1407,15 @@ elViewerStage.addEventListener("dragleave", (e) => {
 elViewerStage.addEventListener("drop", async (e) => {
   e.preventDefault();
   elDropMask.classList.add("hidden");
-  const files = Array.from(e.dataTransfer?.files || [])
-    .filter((f) => f.path)
-    .map((f) => ({ name: f.name, size: f.size, path: f.path }));
-  if (files.length) {
-    await sendFilesToActiveTab(files);
+  const rawPaths = Array.from(e.dataTransfer?.files || [])
+    .map((f) => f.path)
+    .filter(Boolean);
+  if (!rawPaths.length) return;
+  const approvedFiles = await api.filesRegisterDrop(rawPaths);
+  if (approvedFiles.length) {
+    await sendFilesToActiveTab(approvedFiles);
+  } else {
+    showToast("Ningún archivo válido (máx. 500 MB por archivo).");
   }
 });
 
@@ -1472,12 +1572,17 @@ function stopTabRecording(tab) {
 
 // ---------- Viewer Input Capture ----------
 function scheduleMouseMove(nx, ny) {
+  // Skip near-identical sub-pixel moves to reduce CPU & UDP load on high-DPI mice
+  if (Math.abs(nx - lastSentMousePos.x) < 0.0005 && Math.abs(ny - lastSentMousePos.y) < 0.0005) {
+    return;
+  }
   pendingMouseMove = { nx, ny };
   if (mouseMoveRaf) return;
   mouseMoveRaf = requestAnimationFrame(() => {
     mouseMoveRaf = null;
     const tab = getActiveTab();
     if (pendingMouseMove && tab && tab.session && !tab.whiteboardActive) {
+      lastSentMousePos = { x: pendingMouseMove.nx, y: pendingMouseMove.ny };
       tab.session.sendMouseMove(pendingMouseMove.nx, pendingMouseMove.ny);
       pendingMouseMove = null;
     }
@@ -1770,12 +1875,16 @@ elConnectForm.addEventListener("submit", (e) => {
   startOutboundConnection(elInputRemoteId.value);
 });
 
+elInputModalPin.addEventListener("input", () => {
+  elInputModalPin.value = elInputModalPin.value.replace(/\D/g, "").slice(0, 12);
+});
+
 elPinModalForm.addEventListener("submit", (e) => {
   e.preventDefault();
   if (!pendingOutboundTarget) return;
-  const pin = elInputModalPin.value.trim();
+  const pin = elInputModalPin.value.replace(/\D/g, "").trim();
   if (!pin) {
-    elPinModalError.textContent = "Ingresa el PIN o contraseña, o pulsa 'Pedir permiso sin PIN'.";
+    elPinModalError.textContent = "Ingresa los dígitos del PIN o contraseña, o pulsa 'Pedir permiso sin PIN'.";
     elPinModalError.classList.remove("hidden");
     return;
   }
@@ -1814,11 +1923,23 @@ document.getElementById("btn-close-pin-modal").addEventListener("click", cancelP
 
 document.getElementById("btn-accept-incoming").addEventListener("click", async () => {
   if (!pendingIncoming) return;
+  api.securityAuditLog({
+    type: "accepted",
+    peerId: pendingIncoming.fromId,
+    peerName: pendingIncoming.fromName,
+    summary: "Aceptado manualmente por el usuario",
+  });
   await acceptIncomingConnection(pendingIncoming);
 });
 
 document.getElementById("btn-reject-incoming").addEventListener("click", () => {
   if (!pendingIncoming) return;
+  api.securityAuditLog({
+    type: "rejected",
+    peerId: pendingIncoming.fromId,
+    peerName: pendingIncoming.fromName,
+    summary: "Rechazado manualmente por el usuario",
+  });
   sendSignal({
     type: "connect-response",
     targetId: pendingIncoming.fromId,
@@ -1932,8 +2053,26 @@ elViewerQuality.addEventListener("change", () => {
   elRemoteVideo.focus();
 });
 
+elBtnViewerActions.addEventListener("click", (e) => {
+  e.stopPropagation();
+  elViewerActionsMenu.classList.toggle("hidden");
+});
+
+document.addEventListener("click", () => {
+  elViewerActionsMenu.classList.add("hidden");
+});
+
+elBtnViewerScale.addEventListener("click", () => {
+  const tab = getActiveTab();
+  if (!tab) return;
+  tab.scaleNative = !tab.scaleNative;
+  applyViewerScaleMode(tab);
+  elRemoteVideo.focus();
+});
+
 document.querySelectorAll("[data-combo]").forEach((btn) => {
   btn.addEventListener("click", () => {
+    elViewerActionsMenu.classList.add("hidden");
     getActiveTab()?.session?.sendReliable({ t: "combo", name: btn.dataset.combo });
     elRemoteVideo.focus();
   });
@@ -2208,6 +2347,11 @@ function renderProfileSettings(prof) {
   elPrivPreviewName.textContent = prof.displayName;
 }
 
+function getSelectedProfileObj() {
+  const list = securitySettings?.profiles || [];
+  return list.find((p) => p.id === selectedProfileId) || list[0] || null;
+}
+
 function renderSecuritySettings(cfg) {
   if (!cfg) return;
   securitySettings = cfg;
@@ -2216,21 +2360,51 @@ function renderSecuritySettings(cfg) {
   elSecIntVisible.checked = cfg.interactiveAccess === "visible-only";
   elSecIntNever.checked = cfg.interactiveAccess === "never";
 
-  elSecUnattended.checked = Boolean(cfg.unattendedEnabled);
-  elSecPwStatus.textContent = cfg.hasUnattendedPassword
-    ? "Contraseña configurada (cifrada localmente)"
-    : "Sin contraseña configurada";
-  elBtnSecTogglePw.textContent = cfg.hasUnattendedPassword ? "Cambiar contraseña" : "Establecer contraseña";
-  elBtnSecClearPw.classList.toggle("hidden", !cfg.hasUnattendedPassword);
+  // Populate Permission Profile dropdown (+ Añadir perfil...)
+  const profiles = Array.isArray(cfg.profiles) ? cfg.profiles : [];
+  if (!profiles.some((p) => p.id === selectedProfileId)) {
+    selectedProfileId = profiles[0]?.id || "default";
+  }
 
-  elSecAllowInput.checked = Boolean(cfg.allowInputControl);
-  elSecAllowShortcuts.checked = Boolean(cfg.allowSystemShortcuts);
-  elSecAllowShortcuts.disabled = !cfg.allowInputControl;
-  elSecAllowClipboard.checked = cfg.allowClipboardSync !== false;
-  elSecAllowFiles.checked = cfg.allowFileTransfer !== false;
-  elSecAllowWhiteboard.checked = cfg.allowWhiteboard !== false;
-  elSecAllowBlockLocal.checked = cfg.allowBlockLocalInput !== false;
-  elSecLockDisconnect.checked = Boolean(cfg.lockWindowsOnDisconnect);
+  elSecProfileSelect.innerHTML = "";
+  for (const p of profiles) {
+    const opt = document.createElement("option");
+    opt.value = p.id;
+    const badge = p.unattendedEnabled && p.hasPassword ? " · Contraseña activa" : "";
+    opt.textContent = `${p.name}${badge}`;
+    if (p.id === selectedProfileId) opt.selected = true;
+    elSecProfileSelect.appendChild(opt);
+  }
+  const addOpt = document.createElement("option");
+  addOpt.value = "__add__";
+  addOpt.textContent = "+ Añadir perfil...";
+  elSecProfileSelect.appendChild(addOpt);
+
+  const prof = getSelectedProfileObj();
+  if (prof) {
+    elBtnSecDeleteProfile.classList.toggle("hidden", Boolean(prof.builtin));
+    elSecProfileEnabledRow.classList.toggle("hidden", prof.id === "default");
+    elSecProfileEnabled.checked = Boolean(prof.enabled);
+
+    elSecUnattended.checked = Boolean(prof.unattendedEnabled);
+    elSecPwStatus.textContent = prof.hasPassword
+      ? `Contraseña numérica activa para "${prof.name}"`
+      : `Sin contraseña asignada a "${prof.name}"`;
+    elBtnSecTogglePw.textContent = prof.hasPassword ? "Cambiar contraseña..." : "Establecer contraseña...";
+    elBtnSecClearPw.classList.toggle("hidden", !prof.hasPassword);
+
+    const perms = prof.permissions || {};
+    elSecAllowInput.checked = Boolean(perms.allowInputControl);
+    elSecAllowShortcuts.checked = Boolean(perms.allowSystemShortcuts);
+    elSecAllowShortcuts.disabled = !perms.allowInputControl;
+    elSecAllowClipboard.checked = perms.allowClipboardSync !== false;
+    elSecAllowFiles.checked = perms.allowFileTransfer !== false;
+    elSecAllowWhiteboard.checked = perms.allowWhiteboard !== false;
+    elSecAllowBlockLocal.checked = perms.allowBlockLocalInput !== false;
+    elSecLockDisconnect.checked = Boolean(perms.lockWindowsOnDisconnect);
+  }
+
+  elSecRotatePin.checked = cfg.rotatePinAfterSession !== false;
   elSecRegenIdDisconnect.checked = Boolean(cfg.regenerateIdOnDisconnect);
 
   elSecWhitelistEnabled.checked = Boolean(cfg.whitelistEnabled);
@@ -2281,15 +2455,59 @@ function renderElevationStatus() {
     : "Instalar servicio elevado";
 }
 
+function renderAuditLog(entries) {
+  if (!elSecAuditList) return;
+  elSecAuditList.innerHTML = "";
+  if (!entries || !entries.length) {
+    const empty = document.createElement("li");
+    empty.className = "whitelist-empty";
+    empty.textContent = "Sin eventos registrados todavía.";
+    elSecAuditList.appendChild(empty);
+    return;
+  }
+
+  for (const item of entries) {
+    const li = document.createElement("li");
+    li.className = "audit-item" + (item.type === "rejected" || item.type === "auth_failed" ? " warn" : "");
+
+    const text = document.createElement("span");
+    const who = item.peerName ? `${item.peerName} (${formatId(item.peerId)}) — ` : "";
+    text.textContent = `${who}${item.summary}`;
+
+    const time = document.createElement("span");
+    time.className = "audit-time";
+    try {
+      time.textContent = new Date(item.ts).toLocaleString("es-MX", {
+        day: "2-digit",
+        month: "short",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+    } catch {
+      time.textContent = "";
+    }
+
+    li.appendChild(text);
+    li.appendChild(time);
+    elSecAuditList.appendChild(li);
+  }
+}
+
 elBtnOpenSettings.addEventListener("click", async () => {
   const opening = elSettingsView.classList.contains("hidden");
   if (opening) {
-    const [cfg, prof, info] = await Promise.all([api.securityGet(), api.profileGet(), api.getSystemInfo()]);
+    const [cfg, prof, info, audit] = await Promise.all([
+      api.securityGet(),
+      api.profileGet(),
+      api.getSystemInfo(),
+      api.securityAuditGet(40),
+    ]);
     sysInfo = info;
     renderSecuritySettings(cfg);
     renderProfileSettings(prof);
     renderAudioSettings();
     renderElevationStatus();
+    renderAuditLog(audit);
     refreshAudioDeviceLists();
   }
   toggleSettingsView(opening);
@@ -2306,34 +2524,92 @@ document.querySelectorAll(".settings-tab").forEach((btn) => {
   });
 });
 
-elSecUnattended.addEventListener("change", async () => {
-  if (elSecUnattended.checked && !securitySettings?.hasUnattendedPassword) {
-    elSecUnattended.checked = false;
-    elSecPwEditor.classList.remove("hidden");
-    elSecPwInput.focus();
-    return;
-  }
-  renderSecuritySettings(await api.securityUpdate({ unattendedEnabled: elSecUnattended.checked }));
-});
+function openProfilePasswordModal() {
+  const prof = getSelectedProfileObj();
+  if (!prof) return;
+  elProfilePwTitle.textContent = `Contraseña — ${prof.name}`;
+  elSecPwInput.value = "";
+  elSecPwConfirm.value = "";
+  elSecPwError.classList.add("hidden");
+  elProfilePwModal.classList.remove("hidden");
+  setTimeout(() => elSecPwInput.focus(), 30);
+}
 
-elBtnSecTogglePw.addEventListener("click", () => {
+function closeProfilePasswordModal() {
+  elProfilePwModal.classList.add("hidden");
   elSecPwError.classList.add("hidden");
   elSecPwInput.value = "";
   elSecPwConfirm.value = "";
-  elSecPwEditor.classList.toggle("hidden");
-  if (!elSecPwEditor.classList.contains("hidden")) elSecPwInput.focus();
+}
+
+function closeNewProfileModal() {
+  elNewProfileModal.classList.add("hidden");
+  elNewProfileError.classList.add("hidden");
+  elInputNewProfileName.value = "";
+  elSecProfileSelect.value = selectedProfileId;
+}
+
+elSecProfileSelect.addEventListener("change", () => {
+  if (elSecProfileSelect.value === "__add__") {
+    elNewProfileError.classList.add("hidden");
+    elInputNewProfileName.value = "";
+    elNewProfileModal.classList.remove("hidden");
+    setTimeout(() => elInputNewProfileName.focus(), 30);
+    return;
+  }
+  selectedProfileId = elSecProfileSelect.value;
+  renderSecuritySettings(securitySettings);
 });
 
-document.getElementById("btn-sec-cancel-pw").addEventListener("click", () => {
-  elSecPwEditor.classList.add("hidden");
-  elSecPwError.classList.add("hidden");
+elBtnSecDeleteProfile.addEventListener("click", async () => {
+  const prof = getSelectedProfileObj();
+  if (!prof || prof.builtin) return;
+  const updated = await api.securityProfileDelete(prof.id);
+  selectedProfileId = "default";
+  renderSecuritySettings(updated);
+  showToast(`Perfil "${prof.name}" eliminado`);
 });
 
-document.getElementById("btn-sec-save-pw").addEventListener("click", async () => {
-  const p1 = elSecPwInput.value.trim();
-  const p2 = elSecPwConfirm.value.trim();
-  if (p1.length < 4) {
-    elSecPwError.textContent = "La contraseña debe tener al menos 4 caracteres.";
+elSecProfileEnabled.addEventListener("change", async () => {
+  const prof = getSelectedProfileObj();
+  if (!prof) return;
+  renderSecuritySettings(await api.securityProfileUpdate(prof.id, { enabled: elSecProfileEnabled.checked }));
+});
+
+elSecUnattended.addEventListener("change", async () => {
+  const prof = getSelectedProfileObj();
+  if (!prof) return;
+  if (elSecUnattended.checked && !prof.hasPassword) {
+    elSecUnattended.checked = false;
+    openProfilePasswordModal();
+    return;
+  }
+  renderSecuritySettings(await api.securityProfileUpdate(prof.id, { unattendedEnabled: elSecUnattended.checked }));
+});
+
+elBtnSecTogglePw.addEventListener("click", openProfilePasswordModal);
+document.getElementById("btn-sec-cancel-pw").addEventListener("click", closeProfilePasswordModal);
+document.getElementById("btn-close-profile-pw").addEventListener("click", closeProfilePasswordModal);
+
+// Digits-only enforcement + disable copying password fields (matching AnyDesk security)
+[elSecPwInput, elSecPwConfirm].forEach((inp) => {
+  inp.addEventListener("input", () => {
+    inp.value = inp.value.replace(/\D/g, "").slice(0, 12);
+  });
+  inp.addEventListener("copy", (e) => {
+    e.preventDefault();
+    showToast("No permitido copiar el campo de contraseña");
+  });
+});
+
+elProfilePwForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const prof = getSelectedProfileObj();
+  if (!prof) return;
+  const p1 = elSecPwInput.value.replace(/\D/g, "").trim();
+  const p2 = elSecPwConfirm.value.replace(/\D/g, "").trim();
+  if (!/^\d{6,12}$/.test(p1)) {
+    elSecPwError.textContent = "Ingresa solo dígitos (entre 6 y 12 números).";
     elSecPwError.classList.remove("hidden");
     return;
   }
@@ -2343,10 +2619,9 @@ document.getElementById("btn-sec-save-pw").addEventListener("click", async () =>
     return;
   }
   try {
-    renderSecuritySettings(await api.securitySetPassword(p1));
-    elSecPwEditor.classList.add("hidden");
-    elSecPwError.classList.add("hidden");
-    showToast("Contraseña de acceso no vigilado guardada");
+    renderSecuritySettings(await api.securityProfileSetPassword(prof.id, p1));
+    closeProfilePasswordModal();
+    showToast(`Contraseña permanente guardada para "${prof.name}"`);
   } catch (err) {
     elSecPwError.textContent = err?.message || "No se pudo guardar la contraseña.";
     elSecPwError.classList.remove("hidden");
@@ -2354,18 +2629,50 @@ document.getElementById("btn-sec-save-pw").addEventListener("click", async () =>
 });
 
 elBtnSecClearPw.addEventListener("click", async () => {
-  renderSecuritySettings(await api.securityClearPassword());
-  elSecPwEditor.classList.add("hidden");
-  showToast("Contraseña eliminada");
+  const prof = getSelectedProfileObj();
+  if (!prof) return;
+  renderSecuritySettings(await api.securityProfileClearPassword(prof.id));
+  showToast(`Contraseña eliminada de "${prof.name}"`);
 });
 
-elSecAllowInput.addEventListener("change", async () => renderSecuritySettings(await api.securityUpdate({ allowInputControl: elSecAllowInput.checked })));
-elSecAllowShortcuts.addEventListener("change", async () => renderSecuritySettings(await api.securityUpdate({ allowSystemShortcuts: elSecAllowShortcuts.checked })));
-elSecAllowClipboard.addEventListener("change", async () => renderSecuritySettings(await api.securityUpdate({ allowClipboardSync: elSecAllowClipboard.checked })));
-elSecAllowFiles.addEventListener("change", async () => renderSecuritySettings(await api.securityUpdate({ allowFileTransfer: elSecAllowFiles.checked })));
-elSecAllowWhiteboard.addEventListener("change", async () => renderSecuritySettings(await api.securityUpdate({ allowWhiteboard: elSecAllowWhiteboard.checked })));
-elSecAllowBlockLocal.addEventListener("change", async () => renderSecuritySettings(await api.securityUpdate({ allowBlockLocalInput: elSecAllowBlockLocal.checked })));
-elSecLockDisconnect.addEventListener("change", async () => renderSecuritySettings(await api.securityUpdate({ lockWindowsOnDisconnect: elSecLockDisconnect.checked })));
+document.getElementById("btn-cancel-new-profile").addEventListener("click", closeNewProfileModal);
+document.getElementById("btn-close-new-profile").addEventListener("click", closeNewProfileModal);
+
+elNewProfileForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const name = elInputNewProfileName.value.trim();
+  if (name.length < 2) {
+    elNewProfileError.textContent = "Escribe un nombre de al menos 2 caracteres.";
+    elNewProfileError.classList.remove("hidden");
+    return;
+  }
+  try {
+    const res = await api.securityProfileCreate(name);
+    selectedProfileId = res.createdId;
+    closeNewProfileModal();
+    renderSecuritySettings(res.settings);
+    showToast(`Perfil "${name}" creado`);
+  } catch (err) {
+    elNewProfileError.textContent = err?.message || "No se pudo crear el perfil.";
+    elNewProfileError.classList.remove("hidden");
+  }
+});
+
+async function updateSelectedProfilePerm(patch) {
+  const prof = getSelectedProfileObj();
+  if (!prof) return;
+  renderSecuritySettings(await api.securityProfileUpdate(prof.id, { permissions: patch }));
+}
+
+elSecAllowInput.addEventListener("change", () => updateSelectedProfilePerm({ allowInputControl: elSecAllowInput.checked }));
+elSecAllowShortcuts.addEventListener("change", () => updateSelectedProfilePerm({ allowSystemShortcuts: elSecAllowShortcuts.checked }));
+elSecAllowClipboard.addEventListener("change", () => updateSelectedProfilePerm({ allowClipboardSync: elSecAllowClipboard.checked }));
+elSecAllowFiles.addEventListener("change", () => updateSelectedProfilePerm({ allowFileTransfer: elSecAllowFiles.checked }));
+elSecAllowWhiteboard.addEventListener("change", () => updateSelectedProfilePerm({ allowWhiteboard: elSecAllowWhiteboard.checked }));
+elSecAllowBlockLocal.addEventListener("change", () => updateSelectedProfilePerm({ allowBlockLocalInput: elSecAllowBlockLocal.checked }));
+elSecLockDisconnect.addEventListener("change", () => updateSelectedProfilePerm({ lockWindowsOnDisconnect: elSecLockDisconnect.checked }));
+
+elSecRotatePin.addEventListener("change", async () => renderSecuritySettings(await api.securityUpdate({ rotatePinAfterSession: elSecRotatePin.checked })));
 elSecRegenIdDisconnect.addEventListener("change", async () => renderSecuritySettings(await api.securityUpdate({ regenerateIdOnDisconnect: elSecRegenIdDisconnect.checked })));
 elSecWhitelistEnabled.addEventListener("change", async () => renderSecuritySettings(await api.securityUpdate({ whitelistEnabled: elSecWhitelistEnabled.checked })));
 
@@ -2389,6 +2696,12 @@ document.getElementById("btn-sec-idle-apply").addEventListener("click", async ()
   const mins = Math.max(1, Math.min(240, Math.round(Number(elSecIdleMinutes.value) || 10)));
   renderSecuritySettings(await api.securityUpdate({ idleDisconnectMinutes: mins }));
   showToast(`Límite de inactividad: ${mins} min`);
+});
+
+document.getElementById("btn-sec-audit-clear").addEventListener("click", async () => {
+  const cleared = await api.securityAuditClear();
+  renderAuditLog(cleared);
+  showToast("Registro de accesos limpiado");
 });
 
 elGenAutoStart.addEventListener("change", async () => {

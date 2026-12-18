@@ -43,6 +43,10 @@ class HostOverlayManager {
     });
 
     this.hudWindow.setAlwaysOnTop(true, "screen-saver");
+    this.hudWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    this.hudWindow.webContents.on("will-navigate", (e, url) => {
+      if (!String(url || "").startsWith("file://")) e.preventDefault();
+    });
     this.hudWindow.loadFile(path.join(__dirname, "..", "renderer", "host-hud.html"));
 
     this.hudWindow.once("ready-to-show", () => {
@@ -121,6 +125,10 @@ class HostOverlayManager {
 
     this.whiteboardWindow.setIgnoreMouseEvents(true, { forward: true });
     this.whiteboardWindow.setAlwaysOnTop(true, "screen-saver");
+    this.whiteboardWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    this.whiteboardWindow.webContents.on("will-navigate", (e, url) => {
+      if (!String(url || "").startsWith("file://")) e.preventDefault();
+    });
     this.whiteboardWindow.loadFile(path.join(__dirname, "..", "renderer", "host-whiteboard.html"));
 
     this.whiteboardWindow.on("closed", () => {

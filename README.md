@@ -10,12 +10,14 @@ Aplicación profesional de escritorio remoto de **ultra baja latencia** para **W
 
 ## Características y funciones completas
 
-### 1. Conexión remota de baja latencia (WebRTC P2P)
+### 1. Conexión remota de baja latencia y optimización multidispositivo (WebRTC P2P)
 - **Video acelerado por hardware (GPU):** captura nativa de Windows 10/11 (WGC / DXGI) con prioridad **H.264 / VP8** a **60 FPS** y búfer mínimo (`playoutDelayHint = 0`, `jitterBufferTarget = 0`).
-- **Perfiles de calidad ajustables en vivo:** *Baja latencia (60 FPS)*, *Equilibrado (HD)* y *Alta nitidez*.
+- **Calidad adaptativa automática y perfiles por equipo:** modo **Adaptativo (Recomendado)** que ajusta resolución/bitrate dinámicamente según la latencia (RTT) y pérdida de paquetes en tiempo real, más *Baja latencia (60 FPS)*, *Equilibrado (HD)*, *Alta nitidez* y **Ahorro / Equipos antiguos (720p · 24 FPS)**.
+- **Adaptación a laptops, monitores 4K y escalado DPI:** botón de escala **Ajustar / 1:1** en el visor, barra compacta con menú desplegable **`⚡ ▾`** para pantallas de 13" o escalado 125%–150%, y deduplicación subpíxel de movimientos de ratón.
 - **Doble canal UDP (`RTCDataChannel`) para control:**
   - `input-move` (UDP sin retransmisiones) para movimiento fluido del ratón sin bloqueo de paquetes.
   - `input-reliable` (confiable) para clics, rueda, teclado, chat, portapapeles, pizarra y telemetría **RTT (ms) / FPS / resolución / códec** en tiempo real.
+- **Código de verificación cifrado de extremo a extremo (`🛡 XXX-XXX`):** derivado de las huellas DTLS SHA-256 reales de la sesión WebRTC para validar autenticidad frente a intermediarios.
 - **Control nativo Win32 (`InputHelper.exe`):** `SendInput` + `SetCursorPos`, soporte **Per-Monitor DPI Aware v2**, multi-monitor y escritura Unicode exacta para teclado en español (`ñ`, acentos, `@`, `¿`).
 - **Hook nativo de teclado de bajo nivel (`WH_KEYBOARD_LL`):** atajos del sistema como **`Win+R`**, **`Win+E`**, **`Win+D`**, **`Win+X`**, **`Alt+Tab`**, **`Alt+F4`**, **`Ctrl+Shift+Esc`** e **`Impr Pant`** se ejecutan **exclusivamente en el equipo remoto** mientras el visor está enfocado y vuelven automáticamente a tu PC al hacer clic fuera (con botón **`⌨`** en el visor para pausar/activar).
 - **Reconexión automática por ICE Restart:** recupera la sesión ante microcortes de Wi-Fi/red sin cerrar la ventana.
@@ -23,27 +25,29 @@ Aplicación profesional de escritorio remoto de **ultra baja latencia** para **W
 
 ### 2. Identificación semanal y acceso inteligente
 - **ID único de 9 dígitos con renovación semanal:** cada equipo conserva su ID durante **7 días** (incluso tras reiniciar Windows) y lo renueva automáticamente cada semana, con garantía estricta de unicidad en el servidor para más de 100 usuarios simultáneos.
-- **Verificación inteligente bajo demanda:** al conectar con un ID, la app detecta automáticamente si el equipo destino tiene PIN temporal o contraseña fija configurada (mostrando la ventana de PIN solo cuando aplica) o si debe solicitar confirmación **Aceptar / Rechazar** en el equipo remoto.
-- **Auto-minimizado + Barra flotante (HUD) en el equipo anfitrión:** al establecerse la conexión, la ventana principal del anfitrión se minimiza para despejar el escritorio y aparece una barra flotante discreta en la parte superior con el nombre de quien está conectado, **Chat desplegable**, **Abrir** y **Finalizar**.
+- **Verificación inteligente bajo demanda:** al conectar con un ID, la app detecta automáticamente si el equipo destino tiene PIN temporal o contraseña numérica permanente configurada en algún perfil (mostrando la ventana numérica solo cuando aplica) o si debe solicitar confirmación **Aceptar / Rechazar** en el equipo remoto.
+- **Auto-minimizado + Barra flotante (HUD) en el equipo anfitrión:** al establecerse la conexión, la ventana principal del anfitrión se minimiza para despejar el escritorio y aparece una barra flotante discreta en la parte superior con el nombre de quien está conectado, su **perfil de permiso activo**, **Chat desplegable**, **Abrir** y **Finalizar**.
 
 ### 3. Productividad y soporte técnico (estilo AnyDesk)
 - **Múltiples sesiones simultáneas por pestañas:** barra de pestañas (`Inicio` + cada equipo conectado) para atender varios equipos al mismo tiempo desde una sola ventana.
 - **Historial reciente y Favoritos:** tarjetas de equipos conectados recientemente con avatar, **alias personalizado (`✎`)**, favoritos (**`★`**) y reconexión en 1 clic.
 - **Detección automática multi-monitor:** si el equipo remoto tiene 1 monitor lo muestra directo; si tiene 2 o más, agrega automáticamente botones **`Pantalla 1`**, **`Pantalla 2`**, etc. en la barra del visor para cambiar al instante sin cortar la sesión.
 - **Sincronización bidireccional de portapapeles (`Ctrl+C` / `Ctrl+V`):** copia texto entre tu PC y el equipo remoto en ambos sentidos.
-- **Transferencia de archivos P2P (`📁`):** canal WebRTC dedicado (`file-transfer`) con transmisión en bloques de 32 KB, barra de progreso en tiempo real, **arrastrar y soltar sobre el visor** y guardado automático en `Descargas\Costamed Remote\`.
+- **Transferencia de archivos P2P segura (`📁`):** canal WebRTC dedicado (`file-transfer`) con transmisión en bloques de 32 KB, barra de progreso en tiempo real, **arrastrar y soltar sobre el visor**, lista blanca estricta de rutas locales, tope de **500 MB** por archivo, alerta automática para ejecutables entrantes (`.exe`, `.bat`, `.ps1`, `.msi`, etc.) y guardado automático en `Descargas\Costamed Remote\`.
 - **Chat integrado (`💬`):** conversación en vivo entre el visor y la barra flotante del equipo anfitrión con contador de mensajes sin leer.
 - **Pizarra transparente (`✏`):** dibuja indicaciones en color directamente sobre el escritorio del equipo remoto (capa transparente que no bloquea clics) con botón *Limpiar*.
 - **Bloqueo físico de teclado y ratón (`🔒`):** bloquea la entrada física del usuario remoto durante mantenimiento (con desbloqueo de emergencia automático pulsando **`Esc` 3 veces**).
 - **Grabación local de sesión (`⏺`):** graba video y audio remoto en formato `.webm` dentro de `Videos\Costamed Remote\` con cronómetro en vivo.
 
-### 4. Ajustes completos (`☰`)
+### 4. Ajustes completos (`☰`) y seguridad reforzada
 - **Seguridad:**
+  - *Perfiles de permiso con contraseña numérica permanente (6–12 dígitos):* elige entre **Predeterminado**, **Compartir pantalla** (solo vista), **Acceso total** o crea perfiles personalizados (`+ Añadir perfil...`), asignando una contraseña numérica permanente independiente por perfil (PBKDF2-SHA256, única por perfil, con protección anti-fuerza bruta). Quien se conecte con la contraseña de un perfil entra automáticamente con los permisos exactos de ese perfil.
   - *Acceso interactivo:* permitir siempre, solo si la ventana está visible, o rechazar siempre.
-  - *Acceso no vigilado:* contraseña fija almacenada con hash criptográfico **PBKDF2-SHA256 + salt** (protegida contra fuerza bruta tras 5 intentos fallidos).
-  - *Permisos granulares en tiempo real:* control de teclado/ratón, atajos del sistema, portapapeles, transferencia de archivos, pizarra, bloqueo de entrada física, bloqueo automático de Windows al desconectar (`LockWorkStation`) y regeneración automática de ID al finalizar.
+  - *Permisos granulares en tiempo real por perfil:* control de teclado/ratón, atajos del sistema, portapapeles, transferencia de archivos, pizarra, sonido, chat, bloqueo de entrada física, bloqueo automático de Windows al desconectar (`LockWorkStation`), rotación automática del PIN temporal al cerrar sesión y regeneración automática de ID al finalizar.
   - *Restricción de acceso (lista blanca):* permite conexiones únicamente de usuarios, nombres de equipo (con comodines `*` y `?`) o IDs autorizados.
   - *Desconexión automática por inactividad:* configurable en minutos.
+  - *Registro de accesos (Auditoría):* historial local de conexiones aceptadas, rechazadas, bloqueadas y cambios de seguridad con fecha/hora y perfil utilizado.
+  - *Endurecimiento de red y ventanas:* el servidor de señalización exige emparejamiento autorizado (`authorizedPairs`) y aplica límites anti-escaneo de IDs / anti-DoS; todas las ventanas de Electron bloquean navegaciones y popups no autorizados.
 - **Privacidad:**
   - Generación automática de **nombre aleatorio** al instalar (ej. `Usuario-3542`), con opción de cambiar a cuenta de Windows o **nombre personalizado** (ej. `Ing. Cruz`).
   - **Foto de perfil personalizada** (recorte automático 128×128 JPEG) mostrada como presentación en la solicitud de conexión del equipo destino.

@@ -53,6 +53,7 @@ contextBridge.exposeInMainWorld("costamedAPI", {
 
   // Transferencia de Archivos P2P y Grabación Local
   filesPickToSend: () => ipcRenderer.invoke("files-pick-to-send"),
+  filesRegisterDrop: (paths) => ipcRenderer.invoke("files-register-drop", paths),
   filesReadChunk: (filePath, offset, length) => ipcRenderer.invoke("files-read-chunk", { filePath, offset, length }),
   filesBeginReceive: (transferId, fileName, totalSize) =>
     ipcRenderer.invoke("files-begin-receive", { transferId, fileName, totalSize }),
@@ -66,13 +67,21 @@ contextBridge.exposeInMainWorld("costamedAPI", {
   elevationRestartAsAdmin: () => ipcRenderer.invoke("elevation-restart-as-admin"),
   elevationToggleService: (install) => ipcRenderer.invoke("elevation-toggle-service", install),
 
-  // Ajustes de Seguridad
+  // Ajustes de Seguridad y Perfiles de Permiso
   securityGet: () => ipcRenderer.invoke("security-get"),
   securityUpdate: (patch) => ipcRenderer.invoke("security-update", patch),
-  securitySetPassword: (password) => ipcRenderer.invoke("security-set-password", password),
-  securityClearPassword: () => ipcRenderer.invoke("security-clear-password"),
+  securityProfileUpdate: (profileId, patch) => ipcRenderer.invoke("security-profile-update", { profileId, patch }),
+  securityProfileCreate: (name) => ipcRenderer.invoke("security-profile-create", name),
+  securityProfileDelete: (profileId) => ipcRenderer.invoke("security-profile-delete", profileId),
+  securityProfileSetPassword: (profileId, password) =>
+    ipcRenderer.invoke("security-profile-set-password", { profileId, password }),
+  securityProfileClearPassword: (profileId) => ipcRenderer.invoke("security-profile-clear-password", profileId),
+  securitySetActiveProfile: (profileId) => ipcRenderer.invoke("security-set-active-profile", profileId),
   securityEvaluateIncoming: (req) => ipcRenderer.invoke("security-evaluate-incoming", req),
   securityLockWindows: () => ipcRenderer.invoke("security-lock-windows"),
+  securityAuditGet: (limit) => ipcRenderer.invoke("security-audit-get", limit),
+  securityAuditClear: () => ipcRenderer.invoke("security-audit-clear"),
+  securityAuditLog: (entry) => ipcRenderer.invoke("security-audit-log", entry),
 
   // Ajustes de Privacidad / Perfil e ID Semanal
   profileGet: () => ipcRenderer.invoke("profile-get"),

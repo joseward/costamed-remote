@@ -2,10 +2,23 @@
 // Supports hardware-accelerated video, WASAPI audio, dual input channels, P2P file transfer, and auto ICE restart.
 
 export const QUALITY_PRESETS = {
+  auto: {
+    label: "Adaptativo (Recomendado)",
+    maxBitrate: 5_500_000,
+    maxFramerate: 60,
+    maxWidth: 1920,
+    maxHeight: 1080,
+    scaleResolutionDownBy: 1,
+    contentHint: "motion",
+    degradationPreference: "balanced",
+  },
   "low-latency": {
     label: "Ultra Baja Latencia (60 FPS)",
     maxBitrate: 4_500_000,
     maxFramerate: 60,
+    maxWidth: 1920,
+    maxHeight: 1080,
+    scaleResolutionDownBy: 1,
     contentHint: "motion",
     degradationPreference: "maintain-framerate",
   },
@@ -13,17 +26,51 @@ export const QUALITY_PRESETS = {
     label: "Equilibrado (60 FPS HD)",
     maxBitrate: 7_500_000,
     maxFramerate: 60,
+    maxWidth: 1920,
+    maxHeight: 1080,
+    scaleResolutionDownBy: 1,
     contentHint: "motion",
     degradationPreference: "balanced",
   },
   sharp: {
-    label: "Alta Nitidez (Texto/Detalle)",
+    label: "Alta Nitidez (Texto/4K)",
     maxBitrate: 12_000_000,
     maxFramerate: 30,
+    maxWidth: 3840,
+    maxHeight: 2160,
+    scaleResolutionDownBy: 1,
     contentHint: "detail",
     degradationPreference: "maintain-resolution",
   },
+  "low-bandwidth": {
+    label: "Ahorro / Equipos antiguos",
+    maxBitrate: 1_500_000,
+    maxFramerate: 24,
+    maxWidth: 1280,
+    maxHeight: 720,
+    scaleResolutionDownBy: 1.5,
+    contentHint: "motion",
+    degradationPreference: "maintain-framerate",
+  },
 };
+
+function extractDtlsFingerprint(sdpText) {
+  const match = String(sdpText || "").match(/a=fingerprint:sha-256\s+([0-9A-Fa-f:]+)/);
+  return match ? match[1].replace(/:/g, "").toUpperCase() : "";
+}
+
+async function computeSessionSecurityCode(sdpA, sdpB) {
+  const fpA = extractDtlsFingerprint(sdpA);
+  const fpB = extractDtlsFingerprint(sdpB);
+  if (!fpA || !fpB) return "";
+  const ordered = [fpA, fpB].sort().join("|");
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(ordered));
+  const hex = Array.from(new Uint8Array(digest))
+    .slice(0, 3)
+    .map((b) => b.toString(16).padStart(2, "0").toUpperCase())
+    .join("");
+  return `${hex.slice(0, 3)}-${hex.slice(3, 6)}`;
+}
 
 const DEFAULT_ICE_SERVERS = [
   { urls: "stun:stun.l.google.com:19302" },
@@ -104,7 +151,12 @@ export class RemoteSession {
 
     this.lastBytesReceived = 0;
     this.lastStatsTime = 0;
+    this.lastPacketsLost = 0;
+    this.lastPacketsReceived = 0;
     this.measuredRttMs = null;
+    this.securityCode = "";
+    this.adaptiveTier = "high";
+    this.adaptiveStableTicks = 0;
     this.closed = false;
 
     this.incomingFileState = null;
@@ -347,7 +399,7 @@ export class RemoteSession {
     }
   }
 
-  async startAsHost(presetKey = "low-latency", audioConfig = { transmitMode: "system", transmitDeviceId: "" }) {
+  async startAsHost(presetKey = "auto", audioConfig = { transmitMode: "system", transmitDeviceId: "" }) {
     await this.initPeerConnection();
     await this.captureAndAttachScreen(presetKey, audioConfig, true);
   }
@@ -363,27 +415,27 @@ export class RemoteSession {
     });
   }
 
-  async captureAndAttachScreen(presetKey = "low-latency", audioConfig = null, attachAudio = false) {
-    const preset = QUALITY_PRESETS[presetKey] || QUALITY_PRESETS["low-latency"];
+  async captureAndAttachScreen(presetKey = "auto", audioConfig = null, attachAudio = false) {
+    const preset = QUALITY_PRESETS[presetKey] || QUALITY_PRESETS.auto;
     const wantSystemAudio = Boolean(attachAudio && audioConfig && audioConfig.transmitMode === "system");
+    const videoConstraints = {
+      frameRate: { ideal: preset.maxFramerate, max: 60 },
+      width: { max: preset.maxWidth || 1920 },
+      height: { max: preset.maxHeight || 1080 },
+      cursor: "always",
+    };
 
     let stream;
     try {
       stream = await navigator.mediaDevices.getDisplayMedia({
-        video: {
-          frameRate: { ideal: preset.maxFramerate, max: 60 },
-          cursor: "always",
-        },
+        video: videoConstraints,
         audio: wantSystemAudio,
       });
     } catch (err) {
       if (wantSystemAudio) {
         console.warn("[WebRTC] Audio loopback no disponible, continuando solo con video:", err.message);
         stream = await navigator.mediaDevices.getDisplayMedia({
-          video: {
-            frameRate: { ideal: preset.maxFramerate, max: 60 },
-            cursor: "always",
-          },
+          video: videoConstraints,
           audio: false,
         });
       } else {
@@ -451,13 +503,32 @@ export class RemoteSession {
     await this.applyEncodingPreset(presetKey);
   }
 
-  async applyEncodingPreset(presetKey) {
+  async applyEncodingPreset(presetKey, adaptiveTier = null) {
     if (!this.videoSender) return;
-    const preset = QUALITY_PRESETS[presetKey] || QUALITY_PRESETS["low-latency"];
+    const base = QUALITY_PRESETS[presetKey] || QUALITY_PRESETS.auto;
+    let maxBitrate = base.maxBitrate;
+    let maxFramerate = base.maxFramerate;
+    let scaleDown = base.scaleResolutionDownBy || 1;
+
+    if (presetKey === "auto" && adaptiveTier) {
+      if (adaptiveTier === "low") {
+        maxBitrate = 1_500_000;
+        maxFramerate = 24;
+        scaleDown = 1.5;
+      } else if (adaptiveTier === "medium") {
+        maxBitrate = 3_200_000;
+        maxFramerate = 40;
+        scaleDown = 1;
+      } else {
+        maxBitrate = 5_500_000;
+        maxFramerate = 60;
+        scaleDown = 1;
+      }
+    }
 
     const track = this.videoSender.track;
     if (track && "contentHint" in track) {
-      track.contentHint = preset.contentHint;
+      track.contentHint = base.contentHint;
     }
 
     try {
@@ -465,15 +536,27 @@ export class RemoteSession {
       if (!params.encodings || !params.encodings.length) {
         params.encodings = [{}];
       }
-      params.encodings[0].maxBitrate = preset.maxBitrate;
-      params.encodings[0].maxFramerate = preset.maxFramerate;
+      params.encodings[0].maxBitrate = maxBitrate;
+      params.encodings[0].maxFramerate = maxFramerate;
+      params.encodings[0].scaleResolutionDownBy = scaleDown;
       params.encodings[0].networkPriority = "high";
       params.encodings[0].priority = "high";
-      params.degradationPreference = preset.degradationPreference;
+      params.degradationPreference = base.degradationPreference;
       await this.videoSender.setParameters(params);
     } catch (err) {
       console.warn("[WebRTC] No se pudieron aplicar parámetros de codificación:", err.message);
     }
+  }
+
+  async refreshSecurityCode() {
+    try {
+      const localSdp = this.pc?.localDescription?.sdp;
+      const remoteSdp = this.pc?.remoteDescription?.sdp;
+      if (localSdp && remoteSdp) {
+        this.securityCode = await computeSessionSecurityCode(localSdp, remoteSdp);
+      }
+    } catch {}
+    return this.securityCode;
   }
 
   async prepareViewer() {
@@ -488,6 +571,7 @@ export class RemoteSession {
 
     const answer = await this.pc.createAnswer();
     await this.pc.setLocalDescription(answer);
+    await this.refreshSecurityCode();
 
     this.sendSignal({
       type: "webrtc-answer",
@@ -500,6 +584,7 @@ export class RemoteSession {
     if (!this.pc) return;
     await this.pc.setRemoteDescription(new RTCSessionDescription(sdp));
     this.remoteDescSet = true;
+    await this.refreshSecurityCode();
     await this.flushPendingIce();
   }
 
@@ -560,6 +645,7 @@ export class RemoteSession {
         let codec = "";
         let bitrateMbps = 0;
         let webrtcRttMs = null;
+        let lossPct = 0;
 
         const codecsById = new Map();
         stats.forEach((report) => {
@@ -581,8 +667,16 @@ export class RemoteSession {
               const bytesDiff = (report.bytesReceived || 0) - this.lastBytesReceived;
               const secDiff = (now - this.lastStatsTime) / 1000;
               bitrateMbps = Math.max(0, (bytesDiff * 8) / secDiff / 1_000_000);
+
+              const deltaLost = Math.max(0, (report.packetsLost || 0) - this.lastPacketsLost);
+              const deltaRecv = Math.max(0, (report.packetsReceived || 0) - this.lastPacketsReceived);
+              if (deltaLost + deltaRecv > 0) {
+                lossPct = (deltaLost / (deltaLost + deltaRecv)) * 100;
+              }
             }
             this.lastBytesReceived = report.bytesReceived || 0;
+            this.lastPacketsLost = report.packetsLost || 0;
+            this.lastPacketsReceived = report.packetsReceived || 0;
             this.lastStatsTime = now;
           }
           if (report.type === "candidate-pair" && report.state === "succeeded" && report.currentRoundTripTime != null) {
@@ -590,13 +684,34 @@ export class RemoteSession {
           }
         });
 
+        const rttMs = this.measuredRttMs ?? webrtcRttMs;
+        let suggestedTier = this.adaptiveTier;
+        if (rttMs != null) {
+          if (rttMs > 120 || lossPct > 3.5) {
+            suggestedTier = "low";
+            this.adaptiveStableTicks = 0;
+          } else if (rttMs > 55 || lossPct > 1.2) {
+            suggestedTier = "medium";
+            this.adaptiveStableTicks = 0;
+          } else {
+            this.adaptiveStableTicks += 1;
+            if (this.adaptiveStableTicks >= 4) suggestedTier = "high";
+          }
+        }
+        const tierChanged = suggestedTier !== this.adaptiveTier;
+        if (tierChanged) this.adaptiveTier = suggestedTier;
+
         this.onStats?.({
-          rttMs: this.measuredRttMs ?? webrtcRttMs,
+          rttMs,
           fps,
           width,
           height,
           codec: codec || "WebRTC",
           bitrateMbps: Number(bitrateMbps.toFixed(1)),
+          lossPct: Number(lossPct.toFixed(1)),
+          securityCode: this.securityCode,
+          adaptiveTier: this.adaptiveTier,
+          tierChanged,
         });
       } catch {
         // ignore stats error

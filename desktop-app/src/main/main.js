@@ -42,6 +42,20 @@ let viewerHookRequested = false;
 
 // Active file write streams keyed by transferId
 const activeIncomingFiles = new Map();
+// Strict allowlist of file paths explicitly chosen by the user to send over P2P
+const allowedSendFilePaths = new Set();
+const MAX_TRANSFER_FILE_BYTES = 500 * 1024 * 1024; // 500 MB safety cap
+const EXECUTABLE_EXTENSIONS = new Set([".exe", ".msi", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".scr", ".com", ".pif"]);
+
+function hardenWindowNavigation(win) {
+  if (!win || win.isDestroyed()) return;
+  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  win.webContents.on("will-navigate", (event, url) => {
+    if (!String(url || "").startsWith("file://")) {
+      event.preventDefault();
+    }
+  });
+}
 
 const startedHidden = process.argv.includes("--hidden");
 
@@ -255,6 +269,7 @@ function createWindow(hideInitially = false) {
   });
 
   mainWindow.loadFile(path.join(__dirname, "..", "renderer", "index.html"));
+  hardenWindowNavigation(mainWindow);
 
   // Closing the window hides Costamed Remote to the Windows system tray instead of killing it
   mainWindow.on("close", (event) => {
@@ -516,7 +531,7 @@ ipcMain.handle("host-hud-close", () => {
 });
 
 ipcMain.handle("host-set-local-lock", (_event, locked) => {
-  if (securityManager && !securityManager.getPublicSettings().allowBlockLocalInput) {
+  if (securityManager && !securityManager.getEffectivePermissions().allowBlockLocalInput) {
     return false;
   }
   const next = Boolean(locked);
@@ -526,7 +541,7 @@ ipcMain.handle("host-set-local-lock", (_event, locked) => {
 });
 
 ipcMain.on("host-whiteboard-cmd", (_event, cmd) => {
-  if (securityManager && !securityManager.getPublicSettings().allowWhiteboard) return;
+  if (securityManager && !securityManager.getEffectivePermissions().allowWhiteboard) return;
   hostOverlay.handleWhiteboardCommand(cmd, selectedCaptureDisplayId);
 });
 
@@ -567,9 +582,29 @@ ipcMain.handle("files-pick-to-send", async () => {
   return res.filePaths
     .map((fp) => {
       try {
-        const st = fs.statSync(fp);
-        if (!st.isFile()) return null;
-        return { name: path.basename(fp), size: st.size, path: fp };
+        const resolved = path.resolve(fp);
+        const st = fs.statSync(resolved);
+        if (!st.isFile() || st.size > MAX_TRANSFER_FILE_BYTES) return null;
+        allowedSendFilePaths.add(resolved);
+        return { name: path.basename(resolved), size: st.size, path: resolved };
+      } catch {
+        return null;
+      }
+    })
+    .filter(Boolean);
+});
+
+ipcMain.handle("files-register-drop", (_event, paths) => {
+  if (!Array.isArray(paths)) return [];
+  return paths
+    .slice(0, 20)
+    .map((fp) => {
+      try {
+        const resolved = path.resolve(String(fp || ""));
+        const st = fs.statSync(resolved);
+        if (!st.isFile() || st.size > MAX_TRANSFER_FILE_BYTES) return null;
+        allowedSendFilePaths.add(resolved);
+        return { name: path.basename(resolved), size: st.size, path: resolved };
       } catch {
         return null;
       }
@@ -578,10 +613,16 @@ ipcMain.handle("files-pick-to-send", async () => {
 });
 
 ipcMain.handle("files-read-chunk", async (_event, { filePath, offset, length }) => {
-  const fd = fs.openSync(filePath, "r");
+  const resolved = path.resolve(String(filePath || ""));
+  if (!allowedSendFilePaths.has(resolved)) {
+    throw new Error("Acceso denegado: archivo no autorizado para transferencia.");
+  }
+  const safeOffset = Math.max(0, Number(offset) || 0);
+  const safeLength = Math.max(1, Math.min(256 * 1024, Number(length) || 32768));
+  const fd = fs.openSync(resolved, "r");
   try {
-    const buf = Buffer.alloc(length);
-    const bytesRead = fs.readSync(fd, buf, 0, length, offset);
+    const buf = Buffer.alloc(safeLength);
+    const bytesRead = fs.readSync(fd, buf, 0, safeLength, safeOffset);
     return buf.subarray(0, bytesRead);
   } finally {
     fs.closeSync(fd);
@@ -589,17 +630,37 @@ ipcMain.handle("files-read-chunk", async (_event, { filePath, offset, length }) 
 });
 
 ipcMain.handle("files-begin-receive", (_event, { transferId, fileName, totalSize }) => {
+  if (Number(totalSize) > MAX_TRANSFER_FILE_BYTES) {
+    throw new Error("El archivo excede el límite de seguridad de 500 MB.");
+  }
   const dir = getDownloadsDir();
   const destPath = getUniqueFilePath(dir, fileName);
+  const ext = path.extname(destPath).toLowerCase();
+  const isExecutable = EXECUTABLE_EXTENSIONS.has(ext);
   const stream = fs.createWriteStream(destPath);
-  activeIncomingFiles.set(transferId, { stream, destPath, fileName: path.basename(destPath), totalSize });
-  return { destPath, fileName: path.basename(destPath) };
+  activeIncomingFiles.set(transferId, {
+    stream,
+    destPath,
+    fileName: path.basename(destPath),
+    totalSize,
+    written: 0,
+    isExecutable,
+  });
+  return { destPath, fileName: path.basename(destPath), isExecutable };
 });
 
 ipcMain.handle("files-write-chunk", (_event, { transferId, data }) => {
   const entry = activeIncomingFiles.get(transferId);
   if (!entry) return false;
-  entry.stream.write(Buffer.from(data));
+  const buf = Buffer.from(data);
+  entry.written += buf.byteLength;
+  if (entry.written > MAX_TRANSFER_FILE_BYTES) {
+    try { entry.stream.end(); } catch {}
+    try { fs.unlinkSync(entry.destPath); } catch {}
+    activeIncomingFiles.delete(transferId);
+    return false;
+  }
+  entry.stream.write(buf);
   return true;
 });
 
@@ -613,7 +674,10 @@ ipcMain.handle("files-finish-receive", (_event, { transferId, aborted }) => {
         try { fs.unlinkSync(entry.destPath); } catch {}
         resolve(null);
       } else {
-        resolve({ destPath: entry.destPath, fileName: entry.fileName });
+        securityManager?.recordAuditEvent("file_received", {
+          summary: `Archivo recibido: ${entry.fileName}${entry.isExecutable ? " [EJECUTABLE]" : ""}`,
+        });
+        resolve({ destPath: entry.destPath, fileName: entry.fileName, isExecutable: entry.isExecutable });
       }
     });
   });
@@ -672,11 +736,29 @@ ipcMain.handle("elevation-toggle-service", async (_event, install) => {
   });
 });
 
-// ---------- Security Settings IPC ----------
+// ---------- Security Settings, Permission Profiles & Audit Log IPC ----------
 ipcMain.handle("security-get", () => securityManager?.getPublicSettings());
 ipcMain.handle("security-update", (_event, patch) => securityManager?.updateSettings(patch));
-ipcMain.handle("security-set-password", (_event, password) => securityManager?.setUnattendedPassword(password));
-ipcMain.handle("security-clear-password", () => securityManager?.clearUnattendedPassword());
+ipcMain.handle("security-profile-update", (_event, { profileId, patch }) =>
+  securityManager?.updateProfile(profileId, patch)
+);
+ipcMain.handle("security-profile-create", (_event, name) => securityManager?.createCustomProfile(name));
+ipcMain.handle("security-profile-delete", (_event, profileId) => securityManager?.deleteCustomProfile(profileId));
+ipcMain.handle("security-profile-set-password", (_event, { profileId, password }) =>
+  securityManager?.setProfilePassword(profileId, password)
+);
+ipcMain.handle("security-profile-clear-password", (_event, profileId) =>
+  securityManager?.clearProfilePassword(profileId)
+);
+ipcMain.handle("security-set-active-profile", (_event, profileId) => {
+  securityManager?.setActiveSessionProfile(profileId || null);
+  return securityManager?.getEffectivePermissions();
+});
+ipcMain.handle("security-audit-get", (_event, limit) => securityManager?.getAuditLog(limit) || []);
+ipcMain.handle("security-audit-clear", () => securityManager?.clearAuditLog() || []);
+ipcMain.handle("security-audit-log", (_event, { type, peerId, peerName, summary }) =>
+  securityManager?.recordAuditEvent(type, { peerId, peerName, summary })
+);
 ipcMain.handle("security-lock-windows", () => {
   securityManager?.lockWindowsWorkstation();
   return true;
@@ -687,6 +769,11 @@ ipcMain.handle("security-evaluate-incoming", (_event, { fromId, fromName, pin, m
   const cfg = securityManager.getPublicSettings();
 
   if (!securityManager.isPeerAllowedByWhitelist(fromId, fromName)) {
+    securityManager.recordAuditEvent("rejected", {
+      peerId: fromId,
+      peerName: fromName,
+      summary: "Bloqueado por lista blanca de equipos",
+    });
     return {
       action: "reject",
       reason: "Este equipo solo permite conexiones de equipos autorizados en su lista de seguridad.",
@@ -695,6 +782,11 @@ ipcMain.handle("security-evaluate-incoming", (_event, { fromId, fromName, pin, m
 
   const rl = securityManager.checkRateLimit(fromId);
   if (rl.blocked) {
+    securityManager.recordAuditEvent("rejected", {
+      peerId: fromId,
+      peerName: fromName,
+      summary: `Bloqueado por fuerza bruta (${rl.remainingSec}s)`,
+    });
     return {
       action: "reject",
       reason: `Demasiados intentos fallidos. Espera ${rl.remainingSec} segundos.`,
@@ -702,7 +794,7 @@ ipcMain.handle("security-evaluate-incoming", (_event, { fromId, fromName, pin, m
   }
 
   const supplied = String(pin || "").trim();
-  const hasUnattended = Boolean(cfg.unattendedEnabled && cfg.hasUnattendedPassword);
+  const hasAnyUnattended = securityManager.hasAnyUnattendedProfile();
   const isWindowVisible = Boolean(mainWindow && mainWindow.isVisible() && !mainWindow.isMinimized());
   const interactiveAllowed =
     cfg.interactiveAccess === "always" || (cfg.interactiveAccess === "visible-only" && isWindowVisible);
@@ -710,28 +802,59 @@ ipcMain.handle("security-evaluate-incoming", (_event, { fromId, fromName, pin, m
   const tempPinAllowedNow = Boolean(tempPinEnabled) && interactiveAllowed;
 
   if (supplied && !manualApprovalRequested) {
-    const matchesTemp = tempPinAllowedNow && supplied === String(tempPin || "");
-    const matchesUnattended = securityManager.verifyUnattendedPassword(supplied);
-    if (matchesTemp || matchesUnattended) {
+    // 1. Check permanent numeric passwords across enabled permission profiles
+    const matchedProfile = securityManager.findProfileMatchingPassword(supplied);
+    if (matchedProfile) {
       securityManager.clearFailedAuth(fromId);
+      securityManager.recordAuditEvent("accepted", {
+        peerId: fromId,
+        peerName: fromName,
+        summary: `Acceso permanente concedido (Perfil: ${matchedProfile.name})`,
+      });
       return {
         action: "accept",
-        via: matchesUnattended ? "contraseña" : "PIN",
+        via: `Perfil ${matchedProfile.name}`,
+        profileId: matchedProfile.id,
+        profileName: matchedProfile.name,
+        permissions: { ...matchedProfile.permissions },
+      };
+    }
+
+    // 2. Check temporary 6-digit session PIN (uses Default profile)
+    if (tempPinAllowedNow && supplied === String(tempPin || "")) {
+      securityManager.clearFailedAuth(fromId);
+      const defProf = securityManager.getProfileById("default");
+      securityManager.recordAuditEvent("accepted", {
+        peerId: fromId,
+        peerName: fromName,
+        summary: "Acceso automático concedido por PIN temporal",
+      });
+      return {
+        action: "accept",
+        via: "PIN",
+        profileId: "default",
+        profileName: defProf.name,
+        permissions: { ...defProf.permissions },
       };
     }
 
     securityManager.recordFailedAuth(fromId);
+    securityManager.recordAuditEvent("auth_failed", {
+      peerId: fromId,
+      peerName: fromName,
+      summary: "PIN o contraseña numérica incorrectos",
+    });
     return {
       action: "pin-invalid",
       reason: "PIN_INVALID",
     };
   }
 
-  if (!manualApprovalRequested && (tempPinAllowedNow || hasUnattended)) {
+  if (!manualApprovalRequested && (tempPinAllowedNow || hasAnyUnattended)) {
     return {
       action: "pin-required",
       canAskApproval: interactiveAllowed,
-      hasUnattended,
+      hasUnattended: hasAnyUnattended,
       hasTempPin: tempPinAllowedNow,
     };
   }
@@ -768,12 +891,12 @@ ipcMain.handle("updater-install-now", () => updateManager?.quitAndInstallNow());
 ipcMain.handle("updater-set-mode", (_event, mode) => updateManager?.setMode(mode));
 ipcMain.handle("updater-open-releases", () => updateManager?.openReleasesPage());
 
-// Ultra-low-latency fire-and-forget input channel (enforces host security permissions in Main process)
+// Ultra-low-latency fire-and-forget input channel (enforces active session profile permissions in Main process)
 ipcMain.on("inject-input", (_event, payload) => {
   if (securityManager) {
-    const cfg = securityManager.getPublicSettings();
-    if (!cfg.allowInputControl) return;
-    if (!cfg.allowSystemShortcuts && payload) {
+    const perms = securityManager.getEffectivePermissions();
+    if (!perms.allowInputControl) return;
+    if (!perms.allowSystemShortcuts && payload) {
       if (payload.t === "combo") return;
       if ((payload.t === "kd" || payload.t === "ku") && (payload.vk === 0x5b || payload.vk === 0x5c)) return;
     }

@@ -126,9 +126,11 @@
               <div class="field-group">
                 <label for="select-quality" class="field-label">Calidad</label>
                 <select id="select-quality" class="control-input">
-                  <option value="low-latency" selected>Baja latencia (60 FPS)</option>
+                  <option value="auto" selected>Adaptativo (Recomendado)</option>
+                  <option value="low-latency">Baja latencia (60 FPS)</option>
                   <option value="balanced">Equilibrado (HD)</option>
-                  <option value="sharp">Alta nitidez</option>
+                  <option value="sharp">Alta nitidez (4K / Texto)</option>
+                  <option value="low-bandwidth">Ahorro / Equipos antiguos</option>
                 </select>
               </div>
 
@@ -224,55 +226,44 @@
             </div>
 
             <div class="settings-card">
-              <h3>Acceso no vigilado</h3>
-              <label class="checkbox-line">
-                <input type="checkbox" id="sec-unattended-enabled" />
-                <span>Permitir acceso sin supervisión mediante contraseña fija</span>
-              </label>
+              <div class="row-between">
+                <h3>Perfil de permiso</h3>
+                <button id="btn-sec-delete-profile" class="link-btn hidden" type="button">Eliminar perfil</button>
+              </div>
 
-              <div class="unattended-actions">
-                <span id="sec-password-status" class="muted-text">Sin contraseña configurada</span>
-                <div class="inline-actions">
-                  <button id="btn-sec-toggle-pw" class="btn btn-secondary btn-sm" type="button">
-                    Establecer contraseña
-                  </button>
-                  <button id="btn-sec-clear-pw" class="btn btn-ghost btn-sm hidden" type="button">
-                    Quitar
-                  </button>
+              <select id="sec-profile-select" class="control-input"></select>
+
+              <div class="profile-auth-box">
+                <label class="checkbox-line" id="sec-profile-enabled-row">
+                  <input type="checkbox" id="sec-profile-enabled" checked />
+                  <span>Perfil habilitado</span>
+                </label>
+
+                <label class="checkbox-line">
+                  <input type="checkbox" id="sec-unattended-enabled" />
+                  <span>Permitir acceso permanente con contraseña numérica para este perfil</span>
+                </label>
+
+                <div class="unattended-actions">
+                  <span id="sec-password-status" class="muted-text">Sin contraseña configurada</span>
+                  <div class="inline-actions">
+                    <button id="btn-sec-toggle-pw" class="btn btn-secondary btn-sm" type="button">
+                      Establecer contraseña...
+                    </button>
+                    <button id="btn-sec-clear-pw" class="btn btn-ghost btn-sm hidden" type="button">
+                      Quitar
+                    </button>
+                  </div>
                 </div>
               </div>
 
-              <div id="sec-pw-editor" class="pw-editor hidden">
-                <div class="two-col">
-                  <input
-                    id="sec-pw-input"
-                    class="control-input"
-                    type="password"
-                    placeholder="Nueva contraseña (mín. 4 caracteres)"
-                    autocomplete="new-password"
-                  />
-                  <input
-                    id="sec-pw-confirm"
-                    class="control-input"
-                    type="password"
-                    placeholder="Confirmar contraseña"
-                    autocomplete="new-password"
-                  />
-                </div>
-                <div id="sec-pw-error" class="feedback error hidden"></div>
-                <div class="inline-actions">
-                  <button id="btn-sec-save-pw" class="btn btn-primary btn-sm" type="button">Guardar contraseña</button>
-                  <button id="btn-sec-cancel-pw" class="btn btn-ghost btn-sm" type="button">Cancelar</button>
-                </div>
-              </div>
-            </div>
+              <div class="divider"></div>
+              <div class="field-label">Permisos de este perfil</div>
 
-            <div class="settings-card">
-              <h3>Permisos de sesión entrante</h3>
               <div class="settings-options">
                 <label class="checkbox-line">
                   <input type="checkbox" id="sec-allow-input" checked />
-                  <span>Permitir controlar el teclado y el ratón de este equipo</span>
+                  <span>Controlar el teclado y el ratón de este equipo</span>
                 </label>
                 <label class="checkbox-line indent-line">
                   <input type="checkbox" id="sec-allow-shortcuts" checked />
@@ -280,23 +271,33 @@
                 </label>
                 <label class="checkbox-line">
                   <input type="checkbox" id="sec-allow-clipboard" checked />
-                  <span>Permitir sincronizar el portapapeles (Ctrl+C / Ctrl+V)</span>
+                  <span>Sincronizar el portapapeles (Ctrl+C / Ctrl+V)</span>
                 </label>
                 <label class="checkbox-line">
                   <input type="checkbox" id="sec-allow-files" checked />
-                  <span>Permitir transferencia de archivos P2P</span>
+                  <span>Transferir archivos P2P</span>
                 </label>
                 <label class="checkbox-line">
                   <input type="checkbox" id="sec-allow-whiteboard" checked />
-                  <span>Permitir dibujar indicaciones en pantalla (pizarra)</span>
+                  <span>Dibujar indicaciones en pantalla (pizarra)</span>
                 </label>
                 <label class="checkbox-line">
                   <input type="checkbox" id="sec-allow-block-local" checked />
-                  <span>Permitir bloquear mi teclado y ratón físico durante soporte (Esc × 3 desbloquea)</span>
+                  <span>Bloquear mi teclado y ratón físico durante soporte (Esc × 3 desbloquea)</span>
                 </label>
                 <label class="checkbox-line">
                   <input type="checkbox" id="sec-lock-on-disconnect" />
                   <span>Bloquear mi sesión de Windows al finalizar la conexión remota</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="settings-card">
+              <h3>Opciones de sesión</h3>
+              <div class="settings-options">
+                <label class="checkbox-line">
+                  <input type="checkbox" id="sec-rotate-pin-session" checked />
+                  <span>Rotar el PIN temporal automáticamente después de cada conexión</span>
                 </label>
                 <label class="checkbox-line">
                   <input type="checkbox" id="sec-regen-id-disconnect" />
@@ -342,6 +343,14 @@
                 <input id="sec-idle-minutes" class="control-input idle-input" type="number" min="1" max="240" value="10" />
                 <button id="btn-sec-idle-apply" class="btn btn-secondary btn-sm" type="button">Aplicar</button>
               </div>
+            </div>
+
+            <div class="settings-card">
+              <div class="row-between">
+                <h3>Registro de accesos (Auditoría)</h3>
+                <button id="btn-sec-audit-clear" class="link-btn" type="button">Limpiar registro</button>
+              </div>
+              <ul id="sec-audit-list" class="audit-list"></ul>
             </div>
           </div>
 
@@ -535,28 +544,36 @@
           <div class="viewer-left">
             <span class="viewer-title" id="viewer-peer-title">Conectado</span>
             <div class="telemetry-bar">
+              <span class="metric-pill e2e-pill hidden" id="metric-e2e" title="Código de verificación de cifrado extremo a extremo (DTLS-SRTP)">🛡 --</span>
               <span class="metric-pill" id="metric-rtt">-- ms</span>
               <span class="metric-pill" id="metric-fps">0 FPS</span>
-              <span class="metric-pill" id="metric-res">--</span>
-              <span class="metric-pill" id="metric-codec">WebRTC</span>
+              <span class="metric-pill metric-hide-sm" id="metric-res">--</span>
+              <span class="metric-pill metric-hide-sm" id="metric-codec">WebRTC</span>
             </div>
           </div>
 
           <div class="viewer-controls">
             <div id="viewer-display-bar" class="display-switcher hidden" title="Seleccionar pantalla remota"></div>
             <select id="viewer-quality" class="toolbar-select" title="Calidad">
+              <option value="auto">Adaptativo</option>
               <option value="low-latency">Baja latencia</option>
               <option value="balanced">Equilibrado</option>
               <option value="sharp">Alta nitidez</option>
+              <option value="low-bandwidth">Ahorro</option>
             </select>
 
-            <div class="shortcut-group">
-              <button class="btn-tool" data-combo="alt-tab" title="Alt+Tab">Alt+Tab</button>
-              <button class="btn-tool" data-combo="win" title="Tecla Windows">Win</button>
-              <button class="btn-tool" data-combo="ctrl-alt-del" title="Ctrl+Alt+Supr (requiere Admin)">CAD</button>
-              <button class="btn-tool" data-combo="ctrl-shift-esc" title="Administrador de tareas">Tareas</button>
+            <div class="actions-menu-wrap">
+              <button id="btn-viewer-actions" class="btn-tool" type="button" title="Atajos y comandos del sistema">⚡ ▾</button>
+              <div id="viewer-actions-menu" class="actions-dropdown hidden">
+                <button class="actions-item" data-combo="alt-tab" type="button">Enviar Alt + Tab</button>
+                <button class="actions-item" data-combo="win" type="button">Tecla Windows</button>
+                <button class="actions-item" data-combo="win-d" type="button">Mostrar escritorio (Win + D)</button>
+                <button class="actions-item" data-combo="ctrl-shift-esc" type="button">Administrador de tareas</button>
+                <button class="actions-item" data-combo="ctrl-alt-del" type="button">Ctrl + Alt + Supr (Admin)</button>
+              </div>
             </div>
 
+            <button id="btn-viewer-scale" class="btn-tool" title="Cambiar escala: Ajustar / 1:1 original">1:1</button>
             <button id="btn-viewer-kb-lock" class="btn-tool active" title="Atajos de Windows dirigidos al equipo remoto">
               ⌨
             </button>
@@ -640,6 +657,79 @@
       <div id="toast" class="toast hidden"></div>
     </div>
 
+    <!-- Profile Numeric Password Modal (AnyDesk style) -->
+    <div id="profile-pw-modal" class="modal-backdrop hidden">
+      <form id="profile-pw-form" class="modal-dialog modal-pin">
+        <div class="modal-top">
+          <h3 id="profile-pw-title">Contraseña del perfil</h3>
+          <button id="btn-close-profile-pw" type="button" class="icon-close">×</button>
+        </div>
+
+        <p id="profile-pw-sub" class="modal-note">
+          Solo dígitos (6 a 12 números). Quien ingrese esta contraseña entrará con los permisos de este perfil.
+        </p>
+
+        <div class="field-group">
+          <label for="sec-pw-input" class="field-label">Contraseña (solo dígitos)</label>
+          <input
+            id="sec-pw-input"
+            class="input-pin-modal"
+            type="password"
+            inputmode="numeric"
+            maxlength="12"
+            placeholder="••••••"
+            autocomplete="new-password"
+          />
+        </div>
+
+        <div class="field-group">
+          <label for="sec-pw-confirm" class="field-label">Confirmar contraseña</label>
+          <input
+            id="sec-pw-confirm"
+            class="input-pin-modal"
+            type="password"
+            inputmode="numeric"
+            maxlength="12"
+            placeholder="••••••"
+            autocomplete="new-password"
+          />
+        </div>
+
+        <div id="sec-pw-error" class="feedback error hidden"></div>
+
+        <div class="modal-footer">
+          <button id="btn-sec-cancel-pw" type="button" class="btn btn-secondary">Cancelar</button>
+          <button id="btn-sec-save-pw" type="submit" class="btn btn-primary">Aplicar</button>
+        </div>
+      </form>
+    </div>
+
+    <!-- New Custom Permission Profile Modal -->
+    <div id="new-profile-modal" class="modal-backdrop hidden">
+      <form id="new-profile-form" class="modal-dialog modal-pin">
+        <div class="modal-top">
+          <h3>Añadir perfil de permiso</h3>
+          <button id="btn-close-new-profile" type="button" class="icon-close">×</button>
+        </div>
+        <div class="field-group">
+          <label for="input-new-profile-name" class="field-label">Nombre del perfil</label>
+          <input
+            id="input-new-profile-name"
+            class="control-input"
+            type="text"
+            maxlength="40"
+            placeholder="Ej. Soporte Sistemas"
+            autocomplete="off"
+          />
+        </div>
+        <div id="new-profile-error" class="feedback error hidden"></div>
+        <div class="modal-footer">
+          <button id="btn-cancel-new-profile" type="button" class="btn btn-secondary">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Crear perfil</button>
+        </div>
+      </form>
+    </div>
+
     <!-- Rename Favorite/Recent Alias Modal -->
     <div id="alias-modal" class="modal-backdrop hidden">
       <form id="alias-modal-form" class="modal-dialog modal-pin">
@@ -675,13 +765,14 @@
         </div>
 
         <div class="field-group">
-          <label for="input-modal-pin" class="field-label" id="pin-modal-label">Ingresa el PIN temporal o contraseña</label>
+          <label for="input-modal-pin" class="field-label" id="pin-modal-label">Ingresa el PIN temporal o contraseña numérica</label>
           <input
             id="input-modal-pin"
             class="input-pin-modal"
             type="password"
-            maxlength="32"
-            placeholder="PIN o contraseña"
+            inputmode="numeric"
+            maxlength="12"
+            placeholder="••••••"
             autocomplete="off"
           />
         </div>
